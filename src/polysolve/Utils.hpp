@@ -3,6 +3,9 @@
 #include "Types.hpp"
 
 #include <spdlog/spdlog.h>
+#include <limits>
+#include <cmath>
+#include <cassert>
 
 #include <functional>
 #include <optional>
@@ -90,6 +93,42 @@ namespace polysolve
         const bool strict,
         const std::function<json()> &make_rules,
         spdlog::logger &logger);
+
+    /// @brief x + s * dx, each coefficient rounded once (fused multiply-add).
+    ///
+    /// Every place the nonlinear solver forms a trial or accepted step goes
+    /// through this, so the configuration it finally takes is bit-for-bit the
+    /// one it checked, and differs from the exact point on the ray by at most
+    /// half an ulp per coefficient. That is what lets a problem certify a
+    /// whole segment and trust any point the line search picks on it.
+    /// std::fma rounds once on every platform (in hardware where available).
+    /// @param out Result, which must not alias x or dx; its storage is reused.
+    inline void step_along(const Eigen::VectorXd &x, const double s, const Eigen::VectorXd &dx, Eigen::VectorXd &out)
+    {
+        assert(x.size() == dx.size());
+        assert(&out != &x && &out != &dx);
+        out.resize(x.size());
+        for (Eigen::Index i = 0; i < x.size(); ++i)
+            out[i] = std::fma(s, dx[i], x[i]);
+    }
+
+    /// @brief x + s * dx as step_along(x, s, dx, out), in a new vector.
+    inline Eigen::VectorXd step_along(const Eigen::VectorXd &x, const double s, const Eigen::VectorXd &dx)
+    {
+        Eigen::VectorXd out;
+        step_along(x, s, dx, out);
+        return out;
+    }
+
+    /// @brief The largest double not above a * b (a, b >= 0), in any rounding
+    /// mode: the fused multiply-add gives the exact rounding error of the
+    /// product, and when the rounded product overshoots it steps down one
+    /// representable value.
+    inline double product_rounded_down(const double a, const double b)
+    {
+        const double p = a * b;
+        return std::fma(a, b, -p) < 0 ? std::nextafter(p, -std::numeric_limits<double>::infinity()) : p;
+    }
 
     namespace log
     {

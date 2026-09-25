@@ -34,7 +34,7 @@ namespace polysolve::nonlinear::line_search
 
         for (; step_size > current_min_step_size() && cur_iter < current_max_step_size_iter(); step_size *= step_ratio, ++cur_iter)
         {
-            m_trial_x = x + step_size * delta_x;
+            step_along(x, step_size, delta_x, m_trial_x);
             const TVector &new_x = m_trial_x;
 
             try

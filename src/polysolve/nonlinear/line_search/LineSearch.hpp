@@ -108,9 +108,10 @@ namespace polysolve::nonlinear::line_search
         /// little else).
         TVector m_trial_x;
 
-        /// Set when a step rejected by Problem::is_step_acceptable() forced a
-        /// re-evaluation of the problem during this line search: its energy at
-        /// x may then differ from the one the line search started from.
+        /// Set when Problem::is_step_acceptable() rejected a step, which ends
+        /// the line search. The problem may have changed in the process (e.g.
+        /// refined its discretization), so its energy at x may then differ
+        /// from the one the line search started from.
         bool problem_changed = false;
 
     private:

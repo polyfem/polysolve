@@ -5,8 +5,6 @@ set(SOURCES
     Solver.hpp
     AMGCL.cpp
     AMGCL.hpp
-    CuSolverDN.cu
-    CuSolverDN.cuh
     EigenSolver.hpp
     EigenSolver.tpp
     HypreSolver.cpp
@@ -18,6 +16,16 @@ set(SOURCES
     hybrid_utils/DisjointSet.cpp
     hybrid_utils/DisjointSet.hpp
 )
+
+# CuSolverDN.cu is all inside #ifdef POLYSOLVE_WITH_CUSOLVER. Listed in a build
+# without cuSOLVER, it is still compiled as CUDA wherever a parent project
+# enabled the language, and the build fails to generate there.
+if(POLYSOLVE_WITH_CUSOLVER)
+    list(APPEND SOURCES
+        CuSolverDN.cu
+        CuSolverDN.cuh
+    )
+endif()
 
 if(POLYSOLVE_WITH_CUDA)
     list(APPEND SOURCES

@@ -227,16 +227,9 @@ namespace polysolve::nonlinear
         spdlog::logger &logger,
         const bool strict_validation)
     {
-        jse::JSE jse;
-
-        jse.strict = strict_validation;
-        const json rules = jse::embed::non_linear_spec::solver_spec::spec();
-        const bool valid_input = jse.verify_json(solver_params, rules);
-
-        if (!valid_input)
-            log_and_throw_error(logger, "invalid input json:\n{}", jse.log2str());
-
-        return jse.inject_defaults(solver_params, rules);
+        return validate_and_inject_defaults(
+            solver_params, "nonlinear solver", strict_validation,
+            [] { return jse::embed::non_linear_spec::solver_spec::spec(); }, logger);
     }
 
     void Solver::set_line_search(const std::shared_ptr<line_search::LineSearch> &line_search)
@@ -289,8 +282,10 @@ namespace polysolve::nonlinear
         // ---------------------------
         reset(x.size()); // place for children to initialize their fields
 
-        TVector grad = TVector::Zero(x.rows());
-        TVector delta_x = TVector::Zero(x.rows());
+        TVector &grad = m_grad;
+        TVector &delta_x = m_delta_x;
+        grad.setZero(x.rows());
+        delta_x.setZero(x.rows());
 
         // Set these to nan to indicate they have not been computed yet
         double old_energy = NaN;
@@ -299,8 +294,12 @@ namespace polysolve::nonlinear
             objFunc.solution_changed(x);
         }
 
-        StopWatch stop_watch("nonlinear solver", total_time, m_logger);
-        stop_watch.start();
+        // The solve's time is read by solver_info, and by the messages at the end (from err down
+        // to trace, the level of the stopwatch's own). Reading the clock is not free when the
+        // solve has a few unknowns.
+        std::optional<StopWatch> stop_watch;
+        if (m_track_info || m_logger.should_log(spdlog::level::err))
+            stop_watch.emplace("nonlinear solver", total_time, m_logger);
 
         // We evaluate the energy at every iterate only when something reads it (see LineSearch::uses_energy).
         const bool needs_energy = m_line_search->uses_energy() || m_stop_rescaled.fDelta > 0 || m_track_info;
@@ -527,7 +526,8 @@ namespace polysolve::nonlinear
             }
 
             {
-                TVector x1 = x + rate * delta_x;
+                TVector &x1 = m_next_x;
+                x1 = x + rate * delta_x;
                 if (objFunc.after_line_search_custom_operation(x, x1))
                     objFunc.solution_changed(x1);
                 x = x1;
@@ -593,7 +593,8 @@ namespace polysolve::nonlinear
                 m_status = Status::IterationLimit;
         } while (objFunc.callback(m_current, x) && (m_status == Status::Continue));
 
-        stop_watch.stop();
+        if (stop_watch)
+            stop_watch->stop();
 
         // -----------
         // Log results
@@ -604,7 +605,7 @@ namespace polysolve::nonlinear
         if (m_status == Status::NanEncountered)
             log_and_throw_error(m_logger, "[{}][{}] Failed to find minimizer", descent_strategy_name(), m_line_search->name());
 
-        double tot_time = stop_watch.getElapsedTimeInSec();
+        const double tot_time = stop_watch ? stop_watch->getElapsedTimeInSec() : 0;
         const bool succeeded = m_status == Status::GradNormTolerance || m_status == Status::RelGradNormTolerance
                                || (allow_non_grad_convergence && is_converged_status(m_status));
         const auto finished_level = succeeded ? spdlog::level::info : spdlog::level::err;

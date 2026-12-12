@@ -122,6 +122,11 @@ namespace polysolve::nonlinear::line_search
         /// @brief Step size the search starts from
         double default_init_step_size;
 
+        /// The trial point x + step * delta_x, kept from one evaluation to the next so that its
+        /// storage is not allocated again for every trial (a solve of a few unknowns allocates
+        /// little else).
+        TVector m_trial_x;
+
         /// @brief Compute step size that avoids nan/infinite energy
         /// @param x Current input (n x 1)
         /// @param delta_x Current step direction (n x 1)

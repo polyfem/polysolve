@@ -77,6 +77,8 @@ namespace polysolve::nonlinear::line_search
         /// In gradient-norm mode, also accept a step that decreases the energy.
         bool accept_energy_decrease_in_grad_mode = false;
         NormType norm_type = NormType::EUCLIDEAN;
+        /// Keep timings for update_solver_info (set by the Solver from /advanced/track_info).
+        bool track_info = true;
 
     protected:
         /// @brief Compute step size to use during line search 
@@ -100,6 +102,11 @@ namespace polysolve::nonlinear::line_search
         spdlog::logger &m_logger;
         double step_ratio;
         int cur_iter;
+
+        /// The trial point x + step * delta_x, kept from one evaluation to the next so that its
+        /// storage is not allocated again for every trial (a solve of a few unknowns allocates
+        /// little else).
+        TVector m_trial_x;
 
     private:
         /// @brief Compute step size that avoids nan/infinite energy

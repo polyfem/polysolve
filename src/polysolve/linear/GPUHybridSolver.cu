@@ -1,6 +1,7 @@
 
 
 #include "GPUHybridSolver.hpp"
+#include "cuDSS.hpp"
 
 #include "hybrid_utils/DisjointSet.hpp"
 
@@ -1083,20 +1084,20 @@ namespace polysolve::linear
             d_sparse_x_void = h_sparse_x_void;
             d_sparse_b_void = h_sparse_b_void;
 
-            auto precision = CUDA_R_64F;
+            auto precision = POLYSOLVE_CUDSS_R_64F;
 
             CHECK_CUDSS(cudssMatrixCreateBatchDn(
                 &batch_x, sparse_batch_count, h_sparse_nrows.data(), h_sparse_vec_ncols.data(), h_sparse_ld.data(),
-                thrust::raw_pointer_cast(d_sparse_x_void.data()), CUDA_R_32I, precision, CUDSS_LAYOUT_COL_MAJOR));
+                thrust::raw_pointer_cast(d_sparse_x_void.data()), POLYSOLVE_CUDSS_R_32I, precision, CUDSS_LAYOUT_COL_MAJOR));
 
             CHECK_CUDSS(cudssMatrixCreateBatchDn(
                 &batch_b, sparse_batch_count, h_sparse_nrows.data(), h_sparse_vec_ncols.data(), h_sparse_ld.data(),
-                thrust::raw_pointer_cast(d_sparse_b_void.data()), CUDA_R_32I, precision, CUDSS_LAYOUT_COL_MAJOR));
+                thrust::raw_pointer_cast(d_sparse_b_void.data()), POLYSOLVE_CUDSS_R_32I, precision, CUDSS_LAYOUT_COL_MAJOR));
 
             CHECK_CUDSS(cudssMatrixCreateBatchCsr(
                 &batch_A, sparse_batch_count, h_sparse_nrows.data(), h_sparse_ncols.data(), h_sparse_nnz.data(),
                 thrust::raw_pointer_cast(d_sparse_outer_void.data()), nullptr, thrust::raw_pointer_cast(d_sparse_inner_void.data()), thrust::raw_pointer_cast(d_sparse_values_void.data()),
-                CUDA_R_32I, precision, CUDSS_MTYPE_SYMMETRIC,
+                POLYSOLVE_CUDSS_CSR_INDEX_TYPES, precision, CUDSS_MTYPE_SYMMETRIC,
                 CUDSS_MVIEW_FULL, CUDSS_BASE_ZERO));
 
             CHECK_CUDSS(cudssExecute(cudss_handle, CUDSS_PHASE_ANALYSIS, cudss_config, cudss_solver_data, batch_A, nullptr, nullptr));

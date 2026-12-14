@@ -143,7 +143,7 @@ namespace polysolve::linear
             CHECK_CUDSS(cudssMatrixCreateCsr(
                 &MatrixA, m_nrows, m_ncols, m_nnz,
                 d_csrRowOffsets, nullptr, d_csrColIndices, d_csrValues,
-                CUDA_R_32I, CUDA_R_64F, CUDSS_MTYPE_SYMMETRIC,
+                POLYSOLVE_CUDSS_CSR_INDEX_TYPES, POLYSOLVE_CUDSS_R_64F, CUDSS_MTYPE_SYMMETRIC,
                 CUDSS_MVIEW_FULL, CUDSS_BASE_ZERO));
 
             CHECK_CUDA(cudaDeviceSynchronize());
@@ -183,11 +183,11 @@ namespace polysolve::linear
 
                 CHECK_CUDSS(cudssMatrixCreateDn(
                     &MatrixX, m_nrows, 1, m_nrows,
-                    d_x, CUDA_R_64F, CUDSS_LAYOUT_COL_MAJOR));
+                    d_x, POLYSOLVE_CUDSS_R_64F, CUDSS_LAYOUT_COL_MAJOR));
 
                 CHECK_CUDSS(cudssMatrixCreateDn(
                     &MatrixB, m_nrows, 1, m_nrows,
-                    d_b, CUDA_R_64F, CUDSS_LAYOUT_COL_MAJOR));
+                    d_b, POLYSOLVE_CUDSS_R_64F, CUDSS_LAYOUT_COL_MAJOR));
             }
 
             CHECK_CUDA(cudaMemcpy(d_b, b.data(), m_nrows * sizeof(double), cudaMemcpyHostToDevice));

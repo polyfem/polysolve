@@ -286,7 +286,7 @@ if(POLYSOLVE_WITH_MPI AND NOT POLYSOLVE_LARGE_INDEX)
 endif()
 
 # Graph partition library Kaminpar does not support windows.
-if(POLYSOLVE_WITH_CUDA AND NOT WIN32)
+if(POLYSOLVE_WITH_CUDA AND NOT WIN32 AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
   target_compile_definitions(polysolve PUBLIC POLYSOLVE_WITH_MAS)
   target_compile_definitions(polysolve_linear PUBLIC POLYSOLVE_WITH_MAS)
 endif()
@@ -302,7 +302,7 @@ if (POLYSOLVE_WITH_CUDA)
 endif()
 
 # CCCL
-if(POLYSOLVE_WITH_CUDA)
+if(POLYSOLVE_WITH_CUDA AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
   include(cccl)
   target_link_libraries(polysolve_linear PUBLIC CCCL::CCCL)
   target_link_libraries(polysolve PUBLIC CCCL::CCCL)
@@ -476,7 +476,7 @@ endif()
 
 # KaMinPar
 # KaMinPar requires onetbb
-if(POLYSOLVE_WITH_CUDA AND NOT WIN32)
+if(POLYSOLVE_WITH_CUDA AND NOT WIN32 AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
   include(kaminpar)
   target_link_libraries(polysolve_linear PRIVATE KaMinPar::KaMinPar)
 endif()

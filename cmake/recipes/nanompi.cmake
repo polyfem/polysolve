@@ -23,7 +23,16 @@ list(REMOVE_DUPLICATES CMAKE_MODULE_PATH)
 # in CMake's own FindMPI.cmake) -- silently re-pointing everyone's
 # #include <mpi.h>, hypre included, at a real system MPI nano-mpi cannot
 # actually run against.
-set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH}" CACHE STRING "" FORCE)
+#
+# We cache only the shim's directory, never this scope's whole module path. The
+# cached value is where the next configure's top-level CMAKE_MODULE_PATH starts,
+# so caching all of it would put our recipes ahead of every project's own, and
+# a parent's include(spdlog) would then build our older spdlog instead of its own.
+set(_polysolve_module_path "${CMAKE_MODULE_PATH}")
+set(CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake/nanompi-as-mpi/" CACHE STRING "" FORCE)
+# Under CMP0126 OLD, set(CACHE) drops this scope's normal variable, so we restore it.
+set(CMAKE_MODULE_PATH "${_polysolve_module_path}")
+unset(_polysolve_module_path)
 
 if(TARGET nanompi::nanompi)
     return()

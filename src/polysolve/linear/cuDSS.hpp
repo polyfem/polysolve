@@ -7,6 +7,18 @@
 #include <cuda_runtime.h>
 #include <vector>
 
+// cuDSS 0.8 takes its data types as cudssDataType_t instead of cudaDataType_t,
+// and gives CSR matrices separate row-offset and column-index types.
+#if CUDSS_VERSION >= 800
+#define POLYSOLVE_CUDSS_R_32I CUDSS_R_32I
+#define POLYSOLVE_CUDSS_R_64F CUDSS_R_64F
+#define POLYSOLVE_CUDSS_CSR_INDEX_TYPES CUDSS_R_32I, CUDSS_R_32I
+#else
+#define POLYSOLVE_CUDSS_R_32I CUDA_R_32I
+#define POLYSOLVE_CUDSS_R_64F CUDA_R_64F
+#define POLYSOLVE_CUDSS_CSR_INDEX_TYPES CUDA_R_32I
+#endif
+
 namespace polysolve::linear
 {
     class cuDSSSolver : public Solver

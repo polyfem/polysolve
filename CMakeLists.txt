@@ -470,7 +470,13 @@ target_link_libraries(polysolve_linear PRIVATE polysolve::warnings)
 if(POLYSOLVE_WITH_UNICODE)
     target_compile_definitions(polysolve_linear PUBLIC POLYSOLVE_WITH_UNICODE)
     if(MSVC)
-        target_compile_options(polysolve_linear PUBLIC /utf-8)
+        # PUBLIC, so it also reaches consumers' CUDA sources, where nvcc would
+        # take a bare /utf-8 for a second input file. Their host pass gets it
+        # through -Xcompiler instead.
+        target_compile_options(polysolve_linear PUBLIC
+            $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>
+            $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/utf-8>
+        )
     endif()
 endif()
 

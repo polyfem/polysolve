@@ -8,6 +8,9 @@ set(test_sources
 	test_nonlinear_solver.cpp
 	test_json.cpp
 )
+if(POLYSOLVE_WITH_MIXED_INTEGER)
+	list(APPEND test_sources test_mixed_integer_solver.cpp)
+endif()
 add_executable(unit_tests ${test_sources})
 
 ################################################################################
@@ -18,6 +21,9 @@ include(catch2)
 target_link_libraries(unit_tests PUBLIC Catch2::Catch2)
 
 target_link_libraries(unit_tests PUBLIC polysolve::polysolve)
+if(POLYSOLVE_WITH_MIXED_INTEGER)
+	target_link_libraries(unit_tests PUBLIC polysolve::mixed_integer)
+endif()
 
 include(polysolve_warnings)
 target_link_libraries(unit_tests PRIVATE polysolve::warnings)

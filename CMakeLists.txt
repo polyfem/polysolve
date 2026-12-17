@@ -97,6 +97,9 @@ option(POLYSOLVE_WITH_HYPRE         "Enable hypre"                              
 option(POLYSOLVE_WITH_AMGCL         "Use AMGCL"                                          ON)
 option(POLYSOLVE_WITH_SPECTRA       "Enable Spectra library"                             ON)
 
+# Polysolve options for optional components
+option(POLYSOLVE_WITH_MIXED_INTEGER "Build the mixed-integer solver (polysolve::mixed_integer)" ON)
+
 # Sanitizer options
 option(POLYSOLVE_SANITIZE_ADDRESS   "Sanitize Address"                                  OFF)
 option(POLYSOLVE_SANITIZE_MEMORY    "Sanitize Memory"                                   OFF)
@@ -201,6 +204,10 @@ add_library(polysolve)
 add_library(polysolve::polysolve ALIAS polysolve)
 add_library(polysolve_linear)
 add_library(polysolve::linear ALIAS polysolve_linear)
+if(POLYSOLVE_WITH_MIXED_INTEGER)
+    add_library(polysolve_mixed_integer)
+    add_library(polysolve::mixed_integer ALIAS polysolve_mixed_integer)
+endif()
 
 if (POLYSOLVE_WITH_CUDA)
   set_target_properties(polysolve PROPERTIES
@@ -240,6 +247,10 @@ add_subdirectory(src/polysolve)
 add_subdirectory(src/polysolve/linear)
 
 add_subdirectory(src/polysolve/nonlinear)
+
+if(POLYSOLVE_WITH_MIXED_INTEGER)
+    add_subdirectory(src/polysolve/mixed_integer)
+endif()
 
 # Ensure that changes in the CUDA linear library
 # trigger relinking of the aggregate polysolve
@@ -512,6 +523,23 @@ endif()
 include(polysolve_warnings)
 target_link_libraries(polysolve PRIVATE polysolve::warnings)
 
+# -------------
+# Mixed integer
+# -------------
+
+# Only the linear solvers: no nonlinear dependency
+if(POLYSOLVE_WITH_MIXED_INTEGER)
+    target_link_libraries(polysolve_mixed_integer PUBLIC polysolve::linear)
+    target_compile_features(polysolve_mixed_integer PUBLIC cxx_std_17)
+
+    if(POLYSOLVE_WITH_SANITIZERS)
+        include(sanitizers)
+        add_sanitizers(polysolve_mixed_integer)
+    endif()
+
+    target_link_libraries(polysolve_mixed_integer PRIVATE polysolve::warnings)
+endif()
+
 
 ################################################################################
 # Specs
@@ -536,6 +564,16 @@ jse_add_spec(non_linear_spec
 
 target_link_libraries(polysolve_linear PUBLIC polysolve::linear::spec)
 target_link_libraries(polysolve PUBLIC polysolve::polysolve::spec)
+
+if(POLYSOLVE_WITH_MIXED_INTEGER)
+    jse_add_spec(mixed_integer_spec
+        ALIAS polysolve::mixed_integer::spec
+        INPUT "${PROJECT_SOURCE_DIR}/mixed-integer-solver-spec.json"
+        OUTPUT "${POLYSOLVE_GENERATED_SPEC_DIR}/mixed-integer-solver-spec.hpp"
+        NAMESPACE "jse::embed::mixed_integer_spec::solver_spec"
+    )
+    target_link_libraries(polysolve_mixed_integer PUBLIC polysolve::mixed_integer::spec)
+endif()
 
 ################################################################################
 # Tests

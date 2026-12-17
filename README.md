@@ -20,6 +20,7 @@ This library contains:
         - Pardiso
 
    - robust non-linear solver
+   - a mixed-integer quadratic solver (see [Mixed-integer solver](#mixed-integer-solver))
    - Python Bindings
 
 
@@ -114,6 +115,98 @@ solver.factorise(A)  # factorize(A) is also available
 x = solver.solve(b)
 print(solver.info())
 ```
+
+
+## Mixed-integer solver
+
+`polysolve::mixed_integer::Solver` approximately minimizes a quadratic energy in which some variables must be integers:
+
+```
+minimize 1/2 x^T A x - b^T x   subject to   x_i integer for i in I,
+```
+
+with `A` symmetric positive definite. It implements the greedy rounding of D. Bommes, H. Zimmer and L. Kobbelt, [*Practical Mixed-Integer Optimization for Geometry Processing*](https://graphics.rwth-aachen.de/media/papers/bommes_2011_cas1_1.pdf), Curves and Surfaces 2010, LNCS 6920 (2012), used in geometry processing for cross fields and quad meshing. It is an independent implementation from the paper.
+
+The solver
+1. computes the relaxed solution (every variable real) with a direct solver;
+2. repeatedly fixes the integer variables closest to an integer and updates the other variables, until every integer variable is fixed. With `multiple` rounding (the default), a step fixes the variable of smallest rounding error and then, in order of increasing error, more of them while the sum of their errors stays below a threshold (0.5): if fixing a variable moves the others by at most its own rounding error (the a priori estimate of the paper), such a set can be rounded at once without changing any of its rounding decisions;
+3. updates after each step with the cheapest of three levels that converges: Gauss-Seidel restricted to the variables whose residual exceeds a tolerance, starting from the neighbors of the variables just fixed; conjugate gradient; a full solve;
+4. solves once more with every integer variable fixed.
+
+A fixed variable keeps its index, with an identity row and column, and the zeroed entries stay in the matrix: the sparsity pattern never changes, and all the full solves share one symbolic factorization. The integer variables come out exactly integral.
+
+The linear solver of the full solves is any polysolve linear solver, chosen with the usual linear solver parameters (`Eigen::SimplicialLDLT` when none is given), for instance `Eigen::AccelerateLDLT` on macOS, CHOLMOD or Pardiso in builds that have them.
+
+The target is `polysolve::mixed_integer`; it depends only on `polysolve::linear`. It is built unless `POLYSOLVE_WITH_MIXED_INTEGER` is off.
+
+```c++
+#include <polysolve/mixed_integer/Solver.hpp>
+
+auto solver = polysolve::mixed_integer::Solver::create(
+    {{"rounding", "multiple"}},                 // mixed-integer parameters (all optional)
+    {{"solver", "Eigen::SimplicialLDLT"}},      // linear solver of the full solves
+    logger);
+
+std::vector<int> integer_vars = {3, 4, 7};
+Eigen::VectorXd x;
+solver->solve(A, b, integer_vars, x);          // x[3], x[4], x[7] are integers
+std::cout << solver->info().dump(2) << std::endl;
+```
+
+`A` must be given with both triangles. A failed factorization (e.g. a singular system) throws `std::runtime_error`.
+
+### Parameters
+
+The parameters (`mixed-integer-solver-spec.json`) and their defaults:
+
+```json
+{
+    "rounding": "multiple",
+    "multiple_rounding_threshold": 0.5,
+    "initial_full_solve": true,
+    "final_full_solve": true,
+    "full_solve_fallback": true,
+    "full_solve_residual_tolerance": 1e-6,
+    "local_gauss_seidel": {
+        "max_iterations": 100000,
+        "tolerance": 1e-3
+    },
+    "conjugate_gradient": {
+        "max_iterations": 50,
+        "tolerance": 1e-3
+    }
+}
+```
+
+- `rounding`: `multiple` (several variables per step), `iterative` (one per step), `direct` (all at once, from the relaxed solution), or `none` (the relaxed solution, no rounding).
+- `multiple_rounding_threshold`: bound on the sum of the rounding errors of the variables rounded in one step (the first one is always rounded).
+- `initial_full_solve`: compute the relaxed solution with a full solve; otherwise start from the given `x` and update it.
+- `final_full_solve`: solve again once every integer variable is fixed.
+- `full_solve_fallback`: use a full solve when the iterative levels do not converge; otherwise leave the solution as they leave it.
+- `full_solve_residual_tolerance`: a full solve whose relative residual `max|Ax - b| / max|b|` is larger fails (singular or badly conditioned system).
+- `local_gauss_seidel`, `conjugate_gradient`: the iterative levels, converged when every residual `|b_k - (Ax)_k|` is at most `tolerance`; `max_iterations` 0 disables a level. The conjugate gradient is Jacobi preconditioned.
+
+The defaults are the paper's orientation field settings (tolerance 1e-3, 100000 Gauss-Seidel and 50 conjugate gradient iterations). For problems where every rounding has a global effect the paper suggests no local Gauss-Seidel (`max_iterations` 0).
+
+`info()` reports the rounding steps, how many updates each level did, the iterations, the full solves, the energies of the relaxed and the final solution, and timings.
+
+### Rounding policy
+
+The rounding can be customized with a `RoundingPolicy`: `propose(var, value)` returns the integer the variable would be fixed to, and `commit(var, value)` the one it is fixed to. The solver ranks the free integer variables by `|propose(var, x_var) - x_var|`, applies the threshold rule to these errors, and fixes the chosen variables to the committed values, one after the other. The default, `NearestRounding`, rounds to the nearest integer. A policy can keep state, e.g. to avoid an integer combination that it forbids:
+
+```c++
+class MyPolicy : public polysolve::mixed_integer::RoundingPolicy
+{
+public:
+    std::int64_t propose(int var, double value) override { return std::llround(value); }
+    std::int64_t commit(int var, double value) override { /* record */ return propose(var, value); }
+};
+
+MyPolicy policy;
+solver->solve(A, b, integer_vars, x, &policy);
+```
+
+Linear equality constraints (Section 2 of the paper) are not supported yet.
 
 
 # Parameters

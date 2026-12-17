@@ -1,0 +1,110 @@
+[
+    {
+        "pointer": "/",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "rounding",
+            "multiple_rounding_threshold",
+            "initial_full_solve",
+            "final_full_solve",
+            "full_solve_fallback",
+            "full_solve_residual_tolerance",
+            "local_gauss_seidel",
+            "conjugate_gradient"
+        ],
+        "doc": "Settings for the mixed-integer quadratic solver (greedy rounding of Bommes, Zimmer and Kobbelt 2012). The solver used for the full solves is chosen by the linear solver settings passed next to these."
+    },
+    {
+        "pointer": "/rounding",
+        "default": "multiple",
+        "type": "string",
+        "options": [
+            "multiple",
+            "iterative",
+            "direct",
+            "none"
+        ],
+        "doc": "How the integer variables are rounded. multiple: greedy rounding, several variables per step, chosen by multiple_rounding_threshold; iterative: greedy rounding, one variable per step; direct: every variable at once, from the relaxed solution; none: no rounding, the relaxed solution is returned."
+    },
+    {
+        "pointer": "/multiple_rounding_threshold",
+        "default": 0.5,
+        "type": "float",
+        "min": 0,
+        "doc": "Multiple rounding: the variables are ranked by rounding error and, after the first, more are rounded in the same step while the sum of their errors stays below this threshold."
+    },
+    {
+        "pointer": "/initial_full_solve",
+        "default": true,
+        "type": "bool",
+        "doc": "Compute the relaxed solution with the full solver. Otherwise the input x is the initial guess, updated as after a rounding step."
+    },
+    {
+        "pointer": "/final_full_solve",
+        "default": true,
+        "type": "bool",
+        "doc": "Solve again with the full solver after every integer variable is fixed (skipped if the last update already was a full solve)."
+    },
+    {
+        "pointer": "/full_solve_fallback",
+        "default": true,
+        "type": "bool",
+        "doc": "Use the full solver as the last update level, when local Gauss-Seidel and conjugate gradient do not converge. Otherwise the solution is left as the iterative levels leave it."
+    },
+    {
+        "pointer": "/full_solve_residual_tolerance",
+        "default": 1e-06,
+        "type": "float",
+        "min": 0,
+        "doc": "A full solve fails, with an error, when its relative residual max|Ax - b| / max|b| is above this (a singular or badly conditioned system)."
+    },
+    {
+        "pointer": "/local_gauss_seidel",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "max_iterations",
+            "tolerance"
+        ],
+        "doc": "First update level: Gauss-Seidel on the variables whose residual is above the tolerance, starting from the neighbors of the variables just fixed."
+    },
+    {
+        "pointer": "/local_gauss_seidel/max_iterations",
+        "default": 100000,
+        "type": "int",
+        "min": 0,
+        "doc": "Maximum number of single-variable steps per update; 0 disables the level."
+    },
+    {
+        "pointer": "/local_gauss_seidel/tolerance",
+        "default": 0.001,
+        "type": "float",
+        "min": 0,
+        "doc": "Converged when every residual |b_k - (Ax)_k| is at most this."
+    },
+    {
+        "pointer": "/conjugate_gradient",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "max_iterations",
+            "tolerance"
+        ],
+        "doc": "Second update level: conjugate gradient (Jacobi preconditioned) on the whole system, warm started."
+    },
+    {
+        "pointer": "/conjugate_gradient/max_iterations",
+        "default": 50,
+        "type": "int",
+        "min": 0,
+        "doc": "Maximum number of iterations per update; 0 disables the level."
+    },
+    {
+        "pointer": "/conjugate_gradient/tolerance",
+        "default": 0.001,
+        "type": "float",
+        "min": 0,
+        "doc": "Converged when every residual |b_k - (Ax)_k| is at most this."
+    }
+]

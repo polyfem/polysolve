@@ -95,7 +95,7 @@ namespace
     /// other (r - 1)(c - 1) edges; a soft term anchors theta_0.
     Problem grid_problem(std::mt19937 &rng, const int r, const int c)
     {
-        const double period = M_PI / 2;
+        const double period = std::acos(-1.0) / 2; // pi / 2 (M_PI is not standard C++)
         const int num_faces = r * c;
         const int n = num_faces + (r - 1) * (c - 1);
         std::vector<Eigen::Triplet<double>> triplets;

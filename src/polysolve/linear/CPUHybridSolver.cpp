@@ -16,6 +16,7 @@
 
 #if POLYSOLVE_WITH_MKL
 #include <Eigen/PardisoSupport>
+#include <mkl.h>
 #endif
 
 #include <chrono>
@@ -168,6 +169,14 @@ namespace polysolve::linear
             {
                 reuse_max_iterations = shared_params["CPUHybrid"]["reuse_max_iterations"];
             }
+            if (shared_params["CPUHybrid"].contains("parallel_subdomains"))
+            {
+                parallel_subdomains = shared_params["CPUHybrid"]["parallel_subdomains"];
+            }
+            if (shared_params["CPUHybrid"].contains("subdomain_factorization"))
+            {
+                subdomain_factorization = shared_params["CPUHybrid"]["subdomain_factorization"];
+            }
         }
     }
 
@@ -308,7 +317,7 @@ namespace polysolve::linear
             // matrix, so the rows of the subdomain dofs are refreshed.
             for (int i : bad_subdomain_assignments[myid])
                 copy_bad_rows(i, shared_A);
-            MPI_Barrier(MPI_COMM_WORLD);
+            subdomain_barrier();
             SPDLOG_TRACE("[{}] [reuse_factorization] [{:.6f}] [reuse_count={}]", name(), elapsed_seconds(phase_begin), reuse_count_);
         }
         else
@@ -776,6 +785,74 @@ namespace polysolve::linear
         SPDLOG_TRACE("[{}] [amg_v_cycle] [{:.6f}]", name(), elapsed_seconds(phase_begin));
     }
 
+    namespace
+    {
+        /// Thread count of the calling thread's direct solver for the lifetime of the object
+        /// (MKL only: Accelerate and the Eigen solvers manage their own threads).
+        class SubdomainThreads
+        {
+        public:
+            explicit SubdomainThreads(const int threads)
+            {
+#if POLYSOLVE_WITH_MKL
+                if (threads > 1)
+                {
+                    previous_ = mkl_set_num_threads_local(threads);
+                    active_ = true;
+                }
+#endif
+            }
+            ~SubdomainThreads()
+            {
+#if POLYSOLVE_WITH_MKL
+                if (active_)
+                    mkl_set_num_threads_local(previous_);
+#endif
+            }
+
+        private:
+            int previous_ = 0;
+            bool active_ = false;
+        };
+
+        constexpr int TAG_SUBDOMAIN_ARRIVE = 31001;
+        constexpr int TAG_SUBDOMAIN_RELEASE = 31002;
+    } // namespace
+
+    int CPUHybridSolver::subdomain_threads() const
+    {
+        if (!parallel_subdomains)
+            return 1;
+        int owners = 0;
+        for (const auto &assigned : bad_subdomain_assignments)
+            owners += !assigned.empty();
+        return std::max(1, num_procs / std::max(1, owners));
+    }
+
+    void CPUHybridSolver::subdomain_barrier()
+    {
+        if (!parallel_subdomains || num_procs == 1)
+        {
+            MPI_Barrier(MPI_COMM_WORLD);
+            return;
+        }
+        // A blocking receive sleeps, while MPI_Barrier keeps the waiting ranks spinning on the
+        // cores the owners' direct solver could use.
+        int token = 0;
+        if (myid == 0)
+        {
+            for (int i = 1; i < num_procs; ++i)
+                MPI_Recv(&token, 1, MPI_INT, i, TAG_SUBDOMAIN_ARRIVE, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+            for (int i = 1; i < num_procs; ++i)
+                MPI_Send(&token, 1, MPI_INT, i, TAG_SUBDOMAIN_RELEASE, MPI_COMM_WORLD);
+        }
+        else
+        {
+            MPI_Send(&token, 1, MPI_INT, 0, TAG_SUBDOMAIN_ARRIVE, MPI_COMM_WORLD);
+            MPI_Recv(&token, 1, MPI_INT, 0, TAG_SUBDOMAIN_RELEASE, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+        }
+    }
+
     void CPUHybridSolver::dss_precond_iter(Eigen::VectorXd &z, Eigen::VectorXd &r, Eigen::VectorXd &next_z, SharedVector &vec, MPI_Win &vec_win)
     {
         auto phase_begin = clock::now();
@@ -803,6 +880,7 @@ namespace polysolve::linear
             }
 
             {
+                SubdomainThreads threads(subdomain_threads());
                 sub_result = D_solvers[index_counter]->solve(sub_rhs);
             }
 
@@ -812,7 +890,7 @@ namespace polysolve::linear
             }
             ++index_counter;
         }
-        MPI_Barrier(MPI_COMM_WORLD);
+        subdomain_barrier();
 
         MPI_Win_fence(0, vec_win);
         for (int i = 0; i < my_size(); ++i)
@@ -968,26 +1046,9 @@ namespace polysolve::linear
         auto phase_begin = clock::now();
         D_solvers.clear();
 
+        const bool llt = subdomain_factorization == "llt";
         for (int i : bad_subdomain_assignments[myid])
-        {
-            if (bad_indices_sets[i].size() > 1000)
-            {
-#if POLYSOLVE_WITH_MKL
-                D_solvers.push_back(std::make_unique<EigenWrapper<Eigen::PardisoLDLT<Eigen::SparseMatrix<double>>>>());
-#elif POLYSOLVE_WITH_ACCELERATE
-                // Uses Apple's Accelerate framework wrapper in Eigen
-                D_solvers.push_back(std::make_unique<EigenWrapper<Eigen::AccelerateLDLT<Eigen::SparseMatrix<double>>>>());
-#else
-                // Fallback if neither high-performance solver is compiled
-                D_solvers.push_back(std::make_unique<EigenWrapper<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>>>>());
-#endif
-            }
-            else
-            {
-                // Stick to the lightweight solver for smaller subdomains
-                D_solvers.push_back(std::make_unique<EigenWrapper<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>>>>());
-            }
-        }
+            D_solvers.push_back(make_subdomain_solver(bad_indices_sets[i].size(), llt));
 
         build_index_mappings();
 
@@ -998,12 +1059,13 @@ namespace polysolve::linear
             copy_bad_rows(i, sparse_A);
             Eigen::SparseMatrix<double> D;
             assemble_D(i_counter, i, D);
-            D_solvers[i_counter]->compute(D);
+            SubdomainThreads threads(subdomain_threads());
+            compute_subdomain(i_counter, D);
             ++i_counter;
         }
 
-        MPI_Barrier(MPI_COMM_WORLD);
-        SPDLOG_TRACE("[{}] [factorize_submatrix] [{}]", name(), elapsed_seconds(phase_begin));
+        subdomain_barrier();
+        SPDLOG_TRACE("[{}] [factorize_submatrix] [{}] [threads={}]", name(), elapsed_seconds(phase_begin), subdomain_threads());
     }
 
     void CPUHybridSolver::matmul(Eigen::VectorXd &x, Eigen::VectorXd &result)
@@ -1182,6 +1244,38 @@ namespace polysolve::linear
         D.setFromTriplets(triplets.begin(), triplets.end());
     }
 
+    std::unique_ptr<AbstractSolver> CPUHybridSolver::make_subdomain_solver(const size_t size, const bool llt) const
+    {
+        using Matrix = Eigen::SparseMatrix<double>;
+        if (size > 1000)
+        {
+#if POLYSOLVE_WITH_MKL
+            if (llt)
+                return std::make_unique<EigenWrapper<Eigen::PardisoLLT<Matrix>>>();
+            return std::make_unique<EigenWrapper<Eigen::PardisoLDLT<Matrix>>>();
+#elif POLYSOLVE_WITH_ACCELERATE
+            // Uses Apple's Accelerate framework wrapper in Eigen
+            if (llt)
+                return std::make_unique<EigenWrapper<Eigen::AccelerateLLT<Matrix>>>();
+            return std::make_unique<EigenWrapper<Eigen::AccelerateLDLT<Matrix>>>();
+#endif
+        }
+        // The lightweight solvers for smaller subdomains, and the fallback without MKL or Accelerate
+        if (llt)
+            return std::make_unique<EigenWrapper<Eigen::SimplicialLLT<Matrix>>>();
+        return std::make_unique<EigenWrapper<Eigen::SimplicialLDLT<Matrix>>>();
+    }
+
+    void CPUHybridSolver::compute_subdomain(const int index, const Eigen::SparseMatrix<double> &D)
+    {
+        if (D_solvers[index]->compute(D) || subdomain_factorization != "llt")
+            return;
+        // not positive definite: the pivoted factorization handles it
+        SPDLOG_TRACE("[{}] [llt_fallback] [0.000000] [size={}]", name(), D.rows());
+        D_solvers[index] = make_subdomain_solver(D.rows(), false);
+        D_solvers[index]->compute(D);
+    }
+
     void CPUHybridSolver::refactorize_from_rows()
     {
         int i_counter = 0;
@@ -1189,10 +1283,11 @@ namespace polysolve::linear
         {
             Eigen::SparseMatrix<double> D;
             assemble_D(i_counter, i, D);
-            D_solvers[i_counter]->compute(D);
+            SubdomainThreads threads(subdomain_threads());
+            compute_subdomain(i_counter, D);
             ++i_counter;
         }
-        MPI_Barrier(MPI_COMM_WORLD);
+        subdomain_barrier();
         reusing_ = false;
         reuse_count_ = 0;
     }

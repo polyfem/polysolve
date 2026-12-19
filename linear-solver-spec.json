@@ -619,16 +619,16 @@
     },
     {
         "pointer": "/CPUHybrid/parallel_subdomains",
-        "default": false,
+        "default": true,
         "type": "bool",
         "doc": "While the subdomains are factorized or solved, ranks without a subdomain wait in a blocking receive instead of spinning, and the ranks that own subdomains share all the threads in their direct solver (MKL Pardiso; Accelerate uses its own threads)."
     },
     {
         "pointer": "/CPUHybrid/subdomain_factorization",
-        "default": "ldlt",
+        "default": "llt",
         "type": "string",
         "options": ["ldlt", "llt"],
-        "doc": "Factorization of the subdomain blocks: pivoted LDLT, or Cholesky (LLT) for SPD matrices, which is faster and parallelizes better; a block that is not positive definite falls back to LDLT."
+        "doc": "Factorization of the subdomain blocks: Cholesky (llt), which is faster and parallelizes better, or pivoted LDLT (ldlt). PCG needs an SPD matrix, so its diagonal blocks are SPD as well; a block whose Cholesky factorization fails falls back to LDLT."
     },
     {
         "pointer": "/GPUHybrid",

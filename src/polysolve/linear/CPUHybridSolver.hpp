@@ -157,10 +157,10 @@ namespace polysolve::linear
 
         /// While the subdomains are factorized or solved, ranks without a subdomain sleep instead of
         /// spinning, and the ranks that own subdomains share all the threads in their direct solver.
-        bool parallel_subdomains = false;
-        /// Factorization of the subdomain blocks: "ldlt" (pivoted, works for indefinite blocks) or
-        /// "llt" (Cholesky, for SPD matrices; falls back to LDLT on a block that is not)
-        std::string subdomain_factorization = "ldlt";
+        bool parallel_subdomains = true;
+        /// Factorization of the subdomain blocks: "llt" (Cholesky; PCG needs an SPD matrix, so its
+        /// diagonal blocks are SPD too, and a block that fails falls back to LDLT) or "ldlt" (pivoted)
+        std::string subdomain_factorization = "llt";
 
         // solve information
         HYPRE_Int num_iterations;
@@ -173,6 +173,8 @@ namespace polysolve::linear
         bool reusing_ = false;     ///< the subdomain factorization is from an earlier matrix
         bool reuse_stale_ = true;  ///< the next factorize() selects and factorizes the subdomains again
         int factorized_rows_ = -1; ///< size of the matrix the subdomains were selected for
+        bool solve_reused_ = false;       ///< the last solve started from a reused factorization
+        bool solve_refactorized_ = false; ///< ... and had to factorize the subdomains again
 
         // MPI rank distribution
         int myid = 0;

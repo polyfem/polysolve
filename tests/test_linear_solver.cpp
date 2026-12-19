@@ -781,6 +781,81 @@ TEST_CASE("hypre_and_cpu_hybrid_share_ranks", "[solver]")
     hypre->solve(b, x);
     REQUIRE((A * x - b).norm() < 1e-8);
 }
+
+// The subdomain correction with each factorization and waiting strategy, and the reuse of the
+// factorization across matrices with the same pattern (as between Newton iterations): the
+// solution must be as accurate whatever the preconditioner does.
+TEST_CASE("cpu_hybrid_subdomain_options", "[solver]")
+{
+    const std::string path = POLYFEM_DATA_DIR;
+    Eigen::SparseMatrix<double> A;
+    const bool ok = loadMarket(A, path + "/A_contact.mtx");
+    REQUIRE(ok);
+
+    // Two matrices with the same pattern and different values. The heavier diagonal makes PCG
+    // converge to the tolerance (on A_contact itself it stalls near 1e-5 whatever the options).
+    const auto scale_diagonal = [&A](const double s) {
+        Eigen::SparseMatrix<double> M = A;
+        for (int k = 0; k < M.outerSize(); ++k)
+            for (Eigen::SparseMatrix<double>::InnerIterator it(M, k); it; ++it)
+                if (it.row() == it.col())
+                    it.valueRef() *= s;
+        return M;
+    };
+    const Eigen::SparseMatrix<double> A1 = scale_diagonal(1.1), A2 = scale_diagonal(1.2);
+
+    Eigen::VectorXd b(A.rows());
+    b.setRandom();
+
+    struct Reuse
+    {
+        int count;
+        int max_iterations;
+    };
+    // no reuse; reuse that converges within the cap; reuse that exceeds it and refactorizes
+    const std::vector<Reuse> reuses = {{0, 20}, {2, 1000}, {2, 1}};
+
+    ScopedNumRanks ranks(3);
+    for (const bool parallel : {false, true})
+    {
+        for (const std::string factorization : {"llt", "ldlt"})
+        {
+            for (const Reuse &reuse : reuses)
+            {
+                json params;
+                params["CPUHybrid"]["relative_tolerance"] = 0.0;
+                params["CPUHybrid"]["absolute_tolerance"] = 1e-10;
+                params["CPUHybrid"]["parallel_subdomains"] = parallel;
+                params["CPUHybrid"]["subdomain_factorization"] = factorization;
+                params["CPUHybrid"]["reuse_factorization"] = reuse.count;
+                params["CPUHybrid"]["reuse_max_iterations"] = reuse.max_iterations;
+                auto solver = Solver::create("CPUHybrid", "");
+                solver->set_block_size(3);
+                solver->set_parameters(params);
+                solver->analyze_pattern(A1, A1.rows());
+
+                for (int k = 0; k < 2; ++k)
+                {
+                    const Eigen::SparseMatrix<double> &M = k == 0 ? A1 : A2;
+                    solver->factorize(M);
+                    Eigen::VectorXd x = Eigen::VectorXd::Zero(b.size());
+                    solver->solve(b, x);
+
+                    json info;
+                    solver->get_info(info);
+                    INFO("parallel_subdomains " << parallel << ", " << factorization << ", reuse " << reuse.count
+                                                << " (cap " << reuse.max_iterations << "), call " << k << ": " << info.dump());
+                    CHECK(info["num_subdomains"].get<int>() > 0);
+                    REQUIRE((M * x - b).norm() < 1e-8);
+                    // the first call factorizes; the second reuses that factorization if allowed
+                    const bool reused = reuse.count > 0 && k == 1;
+                    CHECK(info["factorization_reused"] == reused);
+                    CHECK(info["factorization_reuse_fallback"] == (reused && reuse.max_iterations < 20));
+                }
+            }
+        }
+    }
+}
 #endif
 #endif
 

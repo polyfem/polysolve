@@ -229,6 +229,13 @@ namespace polysolve::linear
     {
         params["num_iterations"] = num_iterations;
         params["final_res_norm"] = final_res_norm;
+        params["num_subdomains"] = bad_indices_sets.size();
+        size_t subdomain_dofs = 0;
+        for (const auto &subdomain : bad_indices_sets)
+            subdomain_dofs += subdomain.size();
+        params["num_subdomain_dofs"] = subdomain_dofs;
+        params["factorization_reused"] = solve_reused_;
+        params["factorization_reuse_fallback"] = solve_refactorized_;
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -583,6 +590,8 @@ namespace polysolve::linear
         {
             auto phase_begin = clock::now();
 
+            solve_reused_ = reusing_;
+            solve_refactorized_ = false;
             const int cap = reusing_ && reuse_max_iterations > 0 ? std::min(reuse_max_iterations, max_iter_) : max_iter_;
             bool converged = pcg_solve(shared_rhs, shared_result, par_b, par_x, precond, shared_vec, vec_win, cap);
             int total_iterations = num_iterations;
@@ -592,6 +601,7 @@ namespace polysolve::linear
                 // same subdomains from the current rows and continue from the current iterate.
                 auto fallback_begin = clock::now();
                 refactorize_from_rows();
+                solve_refactorized_ = true;
                 SPDLOG_TRACE("[{}] [reuse_fallback] [{:.6f}] [pcg_iters={}]", name(), elapsed_seconds(fallback_begin), total_iterations);
                 converged = pcg_solve(shared_rhs, shared_result, par_b, par_x, precond, shared_vec, vec_win, max_iter_);
                 total_iterations += num_iterations;

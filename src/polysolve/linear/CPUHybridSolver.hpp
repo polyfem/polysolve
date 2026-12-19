@@ -147,12 +147,22 @@ namespace polysolve::linear
         double abs_conv_tol_ = 0.0;
         double conditioning_threshold = 100.0;
 
+        // Reuse of the subdomain factorization across factorize() calls (off when 0). A reused
+        // factorization only changes the preconditioner: PCG still solves the system it is given.
+        int reuse_factorization = 0;   ///< consecutive factorize() calls that may keep the previous subdomain factorization
+        int reuse_max_iterations = 20; ///< PCG iteration cap with a reused factorization, past which the subdomains are refactorized and PCG continues
+
         // solve information
         HYPRE_Int num_iterations;
         HYPRE_Complex final_res_norm;
 
     private:
         bool has_matrix_ = false;
+
+        int reuse_count_ = 0;      ///< consecutive factorize() calls that reused the subdomain factorization
+        bool reusing_ = false;     ///< the subdomain factorization is from an earlier matrix
+        bool reuse_stale_ = true;  ///< the next factorize() selects and factorizes the subdomains again
+        int factorized_rows_ = -1; ///< size of the matrix the subdomains were selected for
 
         // MPI rank distribution
         int myid = 0;
@@ -190,7 +200,9 @@ namespace polysolve::linear
         void init_hypre_vectors();
 
         // hybrid preconditioner helpers
-        void assemble_D(int bad_i, int i, Eigen::SparseMatrix<double> &D, SharedSparseMatrix &sparse_A);
+        void copy_bad_rows(int i, SharedSparseMatrix &sparse_A);
+        void assemble_D(int bad_i, int i, Eigen::SparseMatrix<double> &D);
+        void refactorize_from_rows();
         void build_index_mappings();
         void decompose_subdomains_to_disjoint_subsets(SharedSparseMatrix &sparse_A);
         void filter_subdomains(SharedSparseMatrix &sparse_A);
@@ -214,7 +226,8 @@ namespace polysolve::linear
         int my_size() { return ends[myid] - starts[myid] + 1; };
 
         // Krylov solve methods
-        void pcg_solve(Eigen::VectorXd &rhs, Eigen::VectorXd &result, HYPRE_ParVector &par_b, HYPRE_ParVector &par_x, HYPRE_Solver &precond, SharedVector &vec, MPI_Win &vec_win);
+        /// @return true if the tolerance was reached within max_iterations
+        bool pcg_solve(Eigen::VectorXd &rhs, Eigen::VectorXd &result, HYPRE_ParVector &par_b, HYPRE_ParVector &par_x, HYPRE_Solver &precond, SharedVector &vec, MPI_Win &vec_win, int max_iterations);
     };
 
 } // namespace polysolve::linear

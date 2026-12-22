@@ -13,6 +13,13 @@ set(HYPRE_ENABLE_FEI           OFF CACHE INTERNAL "" FORCE)
 set(HYPRE_ENABLE_OPENMP        OFF CACHE INTERNAL "" FORCE)
 set(HYPRE_ENABLE_UMPIRE        OFF CACHE INTERNAL "" FORCE)
 
+# On by default in hypre's Debug builds: HYPRE_Initialize() then calls feenableexcept() (Linux), and
+# from there on any 0/0, division by zero or overflow on that thread raises SIGFPE, also outside
+# hypre. MKL's kernels and applications that test for inf or nan rely on the default, no traps.
+set(HYPRE_ENABLE_FPE_TRAP      OFF CACHE INTERNAL "" FORCE)
+# hypre never resets this one, so a build directory configured with the trap would keep it.
+set(HYPRE_USING_FPE_TRAP       OFF CACHE INTERNAL "" FORCE)
+
 if (POLYSOLVE_WITH_CUDA)
     set(HYPRE_USING_GPU            ON  CACHE INTERNAL "" FORCE)
     set(HYPRE_ENABLE_CUDA          ON  CACHE INTERNAL "" FORCE)

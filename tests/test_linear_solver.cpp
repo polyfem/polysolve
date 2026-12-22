@@ -22,6 +22,10 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+
+#ifdef __GLIBC__
+#include <fenv.h>
+#endif
 //////////////////////////////////////////////////////////////////////////
 
 using namespace polysolve;
@@ -624,6 +628,21 @@ TEST_CASE("hypre_initial_guess", "[solver]")
     const double err = (A * x - b).norm();
     REQUIRE(err < 1e-8);
 }
+
+#if defined(POLYSOLVE_WITH_HYPRE) && defined(__GLIBC__)
+// hypre can make floating-point exceptions raise SIGFPE, by default in its Debug
+// builds. That would hold for everything the thread runs from then on.
+TEST_CASE("hypre_keeps_fp_exceptions_masked", "[solver]")
+{
+    REQUIRE(fegetexcept() == 0);
+    auto hypre = Solver::create("Hypre", "");
+    CHECK(fegetexcept() == 0);
+#ifdef POLYSOLVE_WITH_CPU_HYBRID
+    auto hybrid = Solver::create("CPUHybrid", "");
+    CHECK(fegetexcept() == 0);
+#endif
+}
+#endif
 
 #if defined(POLYSOLVE_WITH_HYPRE) && defined(POLYSOLVE_TEST_RANKS)
 // Hypre splits the rows across the nano-mpi ranks and must converge the same

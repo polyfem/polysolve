@@ -190,6 +190,8 @@ namespace polysolve::nonlinear::line_search
                          "Line search failed to find descent step (f(x)={:g} f(x+αΔx)={:g} α_CCD={:g} α={:g}, ||Δx||={:g}  use_grad_norm={} iter={:d})",
                          initial_energy, cur_energy, starting_step_size,
                          step_size, objFunc.step_norm(delta_x, norm_type), use_grad_norm, cur_iter);
+            if (problem_changed)
+                objFunc.line_search_failed_after_rejection();
             objFunc.solution_changed(x);
 
             // tolerance for rounding error due to multithreading; the energy at

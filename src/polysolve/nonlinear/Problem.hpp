@@ -103,6 +103,9 @@ namespace polysolve::nonlinear
         /// instead of ending. Reading it resets it.
         virtual bool rejection_kept_problem() { return false; }
 
+        /// Called when a rejected trial ends the line search in failure.
+        virtual void line_search_failed_after_rejection() {}
+
         // --- Callbacks ------------------------------------------------------
 
         /// @brief Callback function for the start of a line search.

@@ -517,7 +517,11 @@
             "gmm_tol",
             "max_gmm_iterations",
             "conditioning_threshold",
-            "additive_mode"
+            "additive_mode",
+            "reuse_factorization",
+            "reuse_max_iterations",
+            "parallel_subdomains",
+            "subdomain_factorization"
         ],
         "doc": "Settings for the CPUHybrid solver."
     },
@@ -598,6 +602,33 @@
         "default": false,
         "type": "bool",
         "doc": "Apply subspace correction additively. "
+    },
+    {
+        "pointer": "/CPUHybrid/reuse_factorization",
+        "default": 0,
+        "type": "int",
+        "min": 0,
+        "doc": "Number of consecutive factorizations that may keep the subdomains and their factorization from an earlier matrix of the same size, refreshing only the matrix rows the correction uses (0 disables reuse)."
+    },
+    {
+        "pointer": "/CPUHybrid/reuse_max_iterations",
+        "default": 20,
+        "type": "int",
+        "min": 1,
+        "doc": "PCG iterations allowed with a reused factorization. Past this the subdomains are factorized again from the current matrix and PCG continues; a reused solve that needs more than half of them refreshes the factorization at the next call."
+    },
+    {
+        "pointer": "/CPUHybrid/parallel_subdomains",
+        "default": true,
+        "type": "bool",
+        "doc": "While the subdomains are factorized or solved, ranks without a subdomain wait in a blocking receive instead of spinning, and the ranks that own subdomains share all the threads in their direct solver (MKL Pardiso; Accelerate uses its own threads)."
+    },
+    {
+        "pointer": "/CPUHybrid/subdomain_factorization",
+        "default": "llt",
+        "type": "string",
+        "options": ["ldlt", "llt"],
+        "doc": "Factorization of the subdomain blocks: Cholesky (llt), which is faster and parallelizes better, or pivoted LDLT (ldlt). PCG needs an SPD matrix, so its diagonal blocks are SPD as well; a block whose Cholesky factorization fails falls back to LDLT."
     },
     {
         "pointer": "/GPUHybrid",

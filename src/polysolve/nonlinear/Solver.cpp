@@ -294,9 +294,10 @@ namespace polysolve::nonlinear
         // Both are set in the first iteration, before anything reads them.
         double initial_grad_norm = NaN;
         double initial_delta_x_norm = NaN;
-        // Set once: a recompute at the same x (Problem::direction_needs_recompute)
-        // stays in iteration 0 but must not move the reference.
-        bool have_initial_norms = false;
+        // A recompute at the same x (Problem::direction_needs_recompute) stays in
+        // iteration 0 but must not move the reference. Another attempt within
+        // iteration 0, e.g. with the next descent strategy, does.
+        bool keep_initial_norms = false;
 
         do
         {
@@ -334,7 +335,7 @@ namespace polysolve::nonlinear
             m_current.gradNorm = compute_grad_norm(objFunc, x, grad);
             if (m_current.iterations == 0)
             {
-                if (!have_initial_norms)
+                if (!keep_initial_norms)
                     initial_grad_norm = m_current.gradNorm;
                 m_current.relGradNorm = NaN;
             }
@@ -375,9 +376,8 @@ namespace polysolve::nonlinear
             m_current.xDelta = objFunc.step_norm(delta_x, m_norm_type);
             if (m_current.iterations == 0)
             {
-                if (!have_initial_norms)
+                if (!keep_initial_norms)
                     initial_delta_x_norm = m_current.xDelta;
-                have_initial_norms = true;
                 m_current.relXDelta = NaN;
             }
             else
@@ -491,6 +491,7 @@ namespace polysolve::nonlinear
 
             if (std::isnan(rate) && m_line_search->recompute_requested)
             {
+                keep_initial_norms = true;
                 objFunc.solution_changed(x);
                 m_logger.debug("[{}][{}] Objective changed at x; recomputing the direction", descent_strategy_name(), m_line_search->name());
                 continue;

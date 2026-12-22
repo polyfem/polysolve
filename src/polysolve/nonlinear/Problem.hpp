@@ -95,6 +95,10 @@ namespace polysolve::nonlinear
         /// The line search then stops without a step and the solver
         /// recomputes the direction at the same x, without changing strategy.
         /// Reading it resets it.
+        ///
+        /// A recompute does not count as an iteration, so no iteration limit
+        /// stops a problem that always asks for one: the problem must bound
+        /// how many it requests between accepted steps.
         virtual bool direction_needs_recompute() { return false; }
 
         /// Asked after is_step_acceptable() rejected a step: true if the

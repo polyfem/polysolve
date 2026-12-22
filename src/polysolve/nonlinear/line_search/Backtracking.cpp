@@ -62,6 +62,12 @@ namespace polysolve::nonlinear::line_search
             if (objFunc.is_step_acceptable(x, new_x))
                 break; // found a good step size
 
+            if (objFunc.rejection_kept_problem())
+            {
+                m_logger.debug("Step of size {} rejected by the problem, which is unchanged; backtracking", step_size);
+                continue;
+            }
+
             // Rejected. The problem may have changed its discretization, and
             // delta_x was computed for the old one, so do not keep searching
             // along it: fail through the caller's usual path (which restores

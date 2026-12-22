@@ -89,6 +89,20 @@ namespace polysolve::nonlinear
         /// @return Maximum step size.
         virtual double max_step_size(const TVector &x0, const TVector &x1) { return 1; }
 
+        /// Asked right after max_step_size(), and after is_step_acceptable()
+        /// rejected a step: true if the objective changed at x0 (e.g. its
+        /// quadrature was refined) so that the current direction is stale.
+        /// The line search then stops without a step and the solver
+        /// recomputes the direction at the same x, without changing strategy.
+        /// Reading it resets it.
+        virtual bool direction_needs_recompute() { return false; }
+
+        /// Asked after is_step_acceptable() rejected a step: true if the
+        /// rejection left the objective unchanged, so the line search keeps
+        /// backtracking along the same direction (as for a non-finite energy)
+        /// instead of ending. Reading it resets it.
+        virtual bool rejection_kept_problem() { return false; }
+
         // --- Callbacks ------------------------------------------------------
 
         /// @brief Callback function for the start of a line search.

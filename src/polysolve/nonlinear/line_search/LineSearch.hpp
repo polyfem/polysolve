@@ -80,6 +80,10 @@ namespace polysolve::nonlinear::line_search
         /// Keep timings for update_solver_info (set by the Solver from /advanced/track_info).
         bool track_info = true;
 
+        /// Set when the last line_search() stopped because the objective asked
+        /// for the direction to be recomputed (Problem::direction_needs_recompute).
+        bool recompute_requested = false;
+
     protected:
         /// @brief Compute step size to use during line search 
         /// @param x Current input (n x 1)

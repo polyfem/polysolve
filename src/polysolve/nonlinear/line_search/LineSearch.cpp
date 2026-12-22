@@ -16,8 +16,6 @@
 #include <spdlog/fmt/bundled/color.h>
 #endif
 
-#include <cfenv>
-
 namespace polysolve::nonlinear::line_search
 {
     static constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
@@ -87,6 +85,8 @@ namespace polysolve::nonlinear::line_search
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "LS begin", m_logger);
 
             cur_iter = 0;
+            problem_changed = false;
+            recompute_requested = false;
 
             initial_energy = objFunc(x);
             if (std::isnan(initial_energy))
@@ -124,7 +124,7 @@ namespace polysolve::nonlinear::line_search
         // -----------------------------
         {
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "Line Search Begin - CCD broad-phase", broad_phase_ccd_time, m_logger);
-            m_trial_x = x + step_size * delta_x;
+            step_along(x, step_size, delta_x, m_trial_x);
             objFunc.line_search_begin(x, m_trial_x);
         }
 
@@ -133,6 +133,14 @@ namespace polysolve::nonlinear::line_search
             if (m_logger.should_log(spdlog::level::trace))
                 m_logger.trace("Performing narrow-phase CCD");
             step_size = compute_max_step_size(x, delta_x, objFunc, step_size);
+            if (objFunc.direction_needs_recompute())
+            {
+                m_logger.debug("Line search stopped: objective changed at x, recomputing the direction");
+                if (!std::isnan(step_size))
+                    objFunc.line_search_end();
+                recompute_requested = true;
+                return NaN;
+            }
             if (std::isnan(step_size))
                 return NaN;
         }
@@ -159,10 +167,22 @@ namespace polysolve::nonlinear::line_search
             }
         }
 
-        m_trial_x = x + step_size * delta_x;
+        step_along(x, step_size, delta_x, m_trial_x);
         const double cur_energy = objFunc(m_trial_x);
 
         const double descent_step_size = step_size;
+
+        if (problem_changed && objFunc.direction_needs_recompute())
+        {
+            // A step was rejected by is_step_acceptable(), which changed the
+            // objective at x and asked for a new direction: stop without a
+            // step, as after max_step_size(), instead of failing.
+            m_logger.debug("Line search stopped: step rejected and objective changed at x, recomputing the direction");
+            objFunc.solution_changed(x);
+            objFunc.line_search_end();
+            recompute_requested = true;
+            return NaN;
+        }
 
         if (cur_iter >= current_max_step_size_iter() || step_size <= current_min_step_size())
         {
@@ -170,10 +190,13 @@ namespace polysolve::nonlinear::line_search
                          "Line search failed to find descent step (f(x)={:g} f(x+αΔx)={:g} α_CCD={:g} α={:g}, ||Δx||={:g}  use_grad_norm={} iter={:d})",
                          initial_energy, cur_energy, starting_step_size,
                          step_size, objFunc.step_norm(delta_x, norm_type), use_grad_norm, cur_iter);
+            if (problem_changed)
+                objFunc.line_search_failed_after_rejection();
             objFunc.solution_changed(x);
 
-            // tolerance for rounding error due to multithreading
-            assert(abs(initial_energy - objFunc(x)) < 1e-15);
+            // tolerance for rounding error due to multithreading; the energy at
+            // x only has to match if the problem did not change underneath us
+            assert(problem_changed || abs(initial_energy - objFunc(x)) < 1e-15);
 
             objFunc.line_search_end();
             return NaN;
@@ -201,7 +224,7 @@ namespace polysolve::nonlinear::line_search
     {
         double step_size = starting_step_size;
         TVector &new_x = m_trial_x;
-        new_x = x + step_size * delta_x;
+        step_along(x, step_size, delta_x, new_x);
 
         // Find step that does not result in nan or infinite energy
         while (step_size > current_min_step_size() && cur_iter < current_max_step_size_iter())
@@ -209,7 +232,7 @@ namespace polysolve::nonlinear::line_search
             if (!objFunc.is_step_valid(x, new_x) || !std::isfinite(objFunc(new_x)))
             {
                 step_size *= rate;
-                new_x = x + step_size * delta_x;
+                step_along(x, step_size, delta_x, new_x);
             }
             else
             {
@@ -237,7 +260,7 @@ namespace polysolve::nonlinear::line_search
         const double starting_step_size)
     {
         double step_size = starting_step_size;
-        m_trial_x = x + step_size * delta_x;
+        step_along(x, step_size, delta_x, m_trial_x);
 
         // Find step that is collision free
         double max_step_size = objFunc.max_step_size(x, m_trial_x);
@@ -249,16 +272,11 @@ namespace polysolve::nonlinear::line_search
             return NaN;
         }
 
-        // Scaling by 1 is exact in every rounding mode: switching it (slow on some CPUs) is only
-        // needed for another factor.
-        if (max_step_size != 1)
-        {
-            // #pragma STDC FENV_ACCESS ON
-            const int current_round = std::fegetround();
-            std::fesetround(FE_DOWNWARD);
-            step_size *= max_step_size; // TODO: check me if correct
-            std::fesetround(current_round);
-        }
+        // Round the capped step down, so it never exceeds the certified
+        // fraction of the segment. Unlike switching the FPU to FE_DOWNWARD
+        // around the multiply, this does not depend on the compiler honoring
+        // the rounding mode (no FENV_ACCESS or -frounding-math needed).
+        step_size = product_rounded_down(step_size, max_step_size);
 
         return step_size;
     }

@@ -80,6 +80,10 @@ namespace polysolve::nonlinear::line_search
         /// Keep timings for update_solver_info (set by the Solver from /advanced/track_info).
         bool track_info = true;
 
+        /// Set when the last line_search() stopped because the objective asked
+        /// for the direction to be recomputed (Problem::direction_needs_recompute).
+        bool recompute_requested = false;
+
     protected:
         /// @brief Compute step size to use during line search 
         /// @param x Current input (n x 1)
@@ -107,6 +111,12 @@ namespace polysolve::nonlinear::line_search
         /// storage is not allocated again for every trial (a solve of a few unknowns allocates
         /// little else).
         TVector m_trial_x;
+
+        /// Set when Problem::is_step_acceptable() rejected a step, which ends
+        /// the line search. The problem may have changed in the process (e.g.
+        /// refined its discretization), so its energy at x may then differ
+        /// from the one the line search started from.
+        bool problem_changed = false;
 
     private:
         /// @brief Compute step size that avoids nan/infinite energy

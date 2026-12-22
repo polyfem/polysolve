@@ -3,6 +3,7 @@
 #include <polysolve/nonlinear/Solver.hpp>
 #include <polysolve/nonlinear/BoxConstraintSolver.hpp>
 #include <polysolve/nonlinear/Problem.hpp>
+#include <polysolve/nonlinear/line_search/LineSearch.hpp>
 #include <polysolve/Utils.hpp>
 #include <polysolve/Types.hpp>
 #include <polysolve/linear/Solver.hpp>
@@ -10,6 +11,13 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <polysolve/JSONUtils.hpp>
 #include <catch2/catch.hpp>
+
+#include <jse/jse.h>
+#include "nonlinear-solver-spec.hpp"
+
+#include <functional>
+#include <limits>
+#include <utility>
 
 //////////////////////////////////////////////////////////////////////////
 
@@ -804,4 +812,329 @@ TEST_CASE("track-info-off", "[solver]")
             CHECK(status[0] == status[1]);
         }
     }
+}
+
+namespace
+{
+    // f(x) = |x - c|^2, minimised at c. From x = 0 the Newton step is c
+    // itself, so a line search along it accepts the full step unless the
+    // problem objects. The hook and an optional "wall" (infinite energy past
+    // x(0) > wall) let each case below object in a different way.
+    class AcceptanceProblem : public Problem
+    {
+    public:
+        TVector c = (TVector(2) << 2., 1.).finished();
+        double wall = std::numeric_limits<double>::infinity();
+        std::function<bool(const TVector &, const TVector &)> acceptable = [](const TVector &, const TVector &) { return true; };
+        std::function<void()> on_max_step_size = [] {};
+        int n_acceptable_calls = 0;
+
+        // What the problem answers to the hooks that follow a rejection or a
+        // step cap. As in Problem, reading one resets it.
+        bool recompute = false;
+        bool kept = false;
+        int n_failed_after_rejection = 0;
+        int n_line_search_begin = 0, n_line_search_end = 0;
+
+        double value(const TVector &x) override
+        {
+            if (x(0) > wall)
+                return std::numeric_limits<double>::infinity();
+            return (x - c).squaredNorm();
+        }
+        void gradient(const TVector &x, TVector &grad) override { grad = 2 * (x - c); }
+        void hessian(const TVector &x, THessian &hessian) override
+        {
+            hessian = sparse_identity(x.size(), x.size());
+            hessian *= 2;
+        }
+        bool is_step_acceptable(const TVector &x0, const TVector &x1) override
+        {
+            ++n_acceptable_calls;
+            return acceptable(x0, x1);
+        }
+        double max_step_size(const TVector &x0, const TVector &x1) override
+        {
+            on_max_step_size();
+            return 1;
+        }
+        bool direction_needs_recompute() override { return std::exchange(recompute, false); }
+        bool rejection_kept_problem() override { return std::exchange(kept, false); }
+        void line_search_failed_after_rejection() override { ++n_failed_after_rejection; }
+        void line_search_begin(const TVector &x0, const TVector &x1) override { ++n_line_search_begin; }
+        void line_search_end() override { ++n_line_search_end; }
+    };
+
+    json line_search_params(const std::string &method)
+    {
+        json params;
+        params["line_search"]["method"] = method;
+        jse::JSE jse;
+        const json rules = jse::embed::non_linear_spec::solver_spec::spec();
+        REQUIRE(jse.verify_json(params, rules));
+        return jse.inject_defaults(params, rules);
+    }
+} // namespace
+
+TEST_CASE("line-search-step-acceptable", "[solver][line_search]")
+{
+    static std::shared_ptr<spdlog::logger> logger = spdlog::stdout_color_mt("test-logger-acceptable");
+    logger->set_level(spdlog::level::warn);
+
+    // Every line search that backtracks; NoLineSearch never backtracks and so
+    // cannot honor a rejection.
+    for (const std::string method : {"Backtracking", "Armijo", "RobustArmijo"})
+    {
+        DYNAMIC_SECTION(method)
+        {
+            const auto ls = line_search::LineSearch::create(line_search_params(method), *logger);
+            AcceptanceProblem problem;
+            const Problem::TVector x = Problem::TVector::Zero(2);
+            const Problem::TVector dx = problem.c - x;
+
+            SECTION("default accepts the full step and is asked once")
+            {
+                CHECK(ls->line_search(x, dx, problem) == 1.0);
+                CHECK(problem.n_acceptable_calls == 1);
+            }
+
+            SECTION("a rejection ends the line search")
+            {
+                problem.acceptable = [](const Problem::TVector &, const Problem::TVector &x1) { return x1(0) <= 1.2; };
+                CHECK(std::isnan(ls->line_search(x, dx, problem)));
+                CHECK(problem.n_acceptable_calls == 1);
+            }
+
+            SECTION("a rejection may change the problem for the next line search")
+            {
+                // As polyfem does when it refines a quadrature: the rejected
+                // step makes the energy beyond it infinite. That line search
+                // ends; the next one, on the changed problem, turns down the
+                // trials past the wall through its own finiteness check, so
+                // only the step it finally accepts reaches the hook again.
+                problem.acceptable = [&](const Problem::TVector &, const Problem::TVector &x1) {
+                    if (x1(0) <= 0.8)
+                        return true;
+                    problem.wall = 0.8;
+                    return false;
+                };
+                CHECK(std::isnan(ls->line_search(x, dx, problem)));
+                CHECK(problem.n_acceptable_calls == 1);
+
+                const double step = ls->line_search(x, dx, problem);
+                CHECK(step > 0);
+                CHECK(step * dx(0) <= 0.8);
+                CHECK(std::isfinite(problem.value(x + step * dx)));
+                CHECK(problem.n_acceptable_calls == 2);
+            }
+
+            SECTION("a rejection that keeps the problem backtracks along the direction")
+            {
+                problem.acceptable = [&](const Problem::TVector &, const Problem::TVector &x1) {
+                    problem.kept = x1(0) > 1.2;
+                    return !problem.kept;
+                };
+                const double step = ls->line_search(x, dx, problem);
+                CHECK(step > 0);
+                CHECK(step * dx(0) <= 1.2);
+                CHECK(problem.n_acceptable_calls > 1);
+                CHECK(!ls->recompute_requested);
+                CHECK(problem.n_failed_after_rejection == 0);
+            }
+
+            SECTION("a rejection may ask for a new direction")
+            {
+                problem.acceptable = [&](const Problem::TVector &, const Problem::TVector &) {
+                    problem.recompute = true;
+                    return false;
+                };
+                CHECK(std::isnan(ls->line_search(x, dx, problem)));
+                CHECK(ls->recompute_requested);
+                CHECK(problem.n_acceptable_calls == 1);
+                // it stopped, it did not fail
+                CHECK(problem.n_failed_after_rejection == 0);
+
+                // the request does not outlive its line search
+                problem.acceptable = [](const Problem::TVector &, const Problem::TVector &) { return true; };
+                CHECK(ls->line_search(x, dx, problem) == 1.0);
+                CHECK(!ls->recompute_requested);
+            }
+
+            SECTION("max_step_size may ask for a new direction")
+            {
+                problem.on_max_step_size = [&] { problem.recompute = true; };
+                CHECK(std::isnan(ls->line_search(x, dx, problem)));
+                CHECK(ls->recompute_requested);
+                CHECK(problem.n_acceptable_calls == 0);
+            }
+
+            SECTION("the problem hears of a rejection that fails the line search")
+            {
+                CHECK(ls->line_search(x, dx, problem) == 1.0);
+                CHECK(problem.n_failed_after_rejection == 0);
+
+                problem.acceptable = [](const Problem::TVector &, const Problem::TVector &) { return false; };
+                CHECK(std::isnan(ls->line_search(x, dx, problem)));
+                CHECK(!ls->recompute_requested);
+                CHECK(problem.n_failed_after_rejection == 1);
+            }
+
+            // however it ended
+            CHECK(problem.n_line_search_begin == problem.n_line_search_end);
+        }
+    }
+}
+
+namespace
+{
+    std::shared_ptr<Solver> newton_solver(spdlog::logger &logger)
+    {
+        json solver_params, linear_solver_params;
+        solver_params["solver"] = "Newton";
+        solver_params["line_search"]["method"] = "Backtracking";
+        solver_params["max_iterations"] = 100;
+        linear_solver_params["solver"] = "Eigen::SimplicialLDLT";
+        return Solver::create(solver_params, linear_solver_params, 1, logger);
+    }
+} // namespace
+
+TEST_CASE("solver-direction-recompute", "[solver][line_search]")
+{
+    static std::shared_ptr<spdlog::logger> logger = spdlog::stdout_color_mt("test-logger-recompute");
+    logger->set_level(spdlog::level::warn);
+
+    // The first line search moves the minimum, as refining a quadrature at x
+    // changes the objective there, and asks for a new direction.
+    class ChangingProblem : public AcceptanceProblem
+    {
+    public:
+        int n_hessians = 0;
+        std::vector<double> grad_norms;
+        std::vector<TVector> steps;
+
+        ChangingProblem()
+        {
+            on_max_step_size = [this] {
+                if (c(0) == 2)
+                {
+                    c *= 4;
+                    recompute = true;
+                }
+            };
+        }
+        void gradient(const TVector &x, TVector &grad) override
+        {
+            AcceptanceProblem::gradient(x, grad);
+            grad_norms.push_back(grad.norm());
+        }
+        void hessian(const TVector &x, THessian &hessian) override
+        {
+            ++n_hessians;
+            // off by a factor 2, so that Newton takes a few iterations
+            hessian = sparse_identity(x.size(), x.size());
+            hessian *= 4;
+        }
+        bool after_line_search_custom_operation(const TVector &x0, const TVector &x1) override
+        {
+            steps.push_back(x1);
+            return false;
+        }
+    };
+
+    ChangingProblem problem;
+    const auto solver = newton_solver(*logger);
+    Problem::TVector x = Problem::TVector::Zero(2);
+    solver->minimize(problem, x);
+
+    // It converged to the minimum of the changed problem...
+    CHECK((x - problem.c).norm() < 1e-4);
+    // ...whose direction, not the stale one, gave the first step...
+    REQUIRE(!problem.steps.empty());
+    CHECK((problem.steps.front() - problem.c / 2).norm() < 1e-12);
+    // ...and the recompute cost one Hessian but no iteration.
+    CHECK(problem.n_hessians == int(problem.steps.size()) + 1);
+
+    // Relative tolerances still refer to the gradient the solve started from,
+    // not to the one after the change, four times larger.
+    const Criteria &criteria = solver->current_criteria();
+    REQUIRE(criteria.iterations > 0);
+    CHECK(criteria.gradNorm / criteria.relGradNorm == Approx(problem.grad_norms.front()));
+}
+
+TEST_CASE("solver-reference-norms-after-failed-direction", "[solver]")
+{
+    static std::shared_ptr<spdlog::logger> logger = spdlog::stdout_color_mt("test-logger-reference");
+    logger->set_level(spdlog::level::off);
+
+    // The first Hessian is unusable, so the first direction fails and the
+    // solver moves to its next strategy, still in iteration 0. The relative
+    // step norm must refer to a direction that exists.
+    class BadFirstHessian : public AcceptanceProblem
+    {
+    public:
+        int n_hessians = 0;
+        void hessian(const TVector &x, THessian &hessian) override
+        {
+            hessian = sparse_identity(x.size(), x.size());
+            hessian *= n_hessians++ ? 4 : std::numeric_limits<double>::quiet_NaN();
+        }
+    };
+
+    BadFirstHessian problem;
+    const auto solver = newton_solver(*logger);
+    std::vector<double> rel_x_deltas;
+    solver->set_iteration_callback([&](const Criteria &criteria) {
+        if (criteria.iterations > 0)
+            rel_x_deltas.push_back(criteria.relXDelta);
+        return false;
+    });
+    Problem::TVector x = Problem::TVector::Zero(2);
+    solver->minimize(problem, x);
+
+    CHECK((x - problem.c).norm() < 1e-4);
+    REQUIRE(problem.n_hessians > 1);
+    REQUIRE(!rel_x_deltas.empty());
+    for (const double rel : rel_x_deltas)
+        CHECK(std::isfinite(rel));
+}
+
+TEST_CASE("step-along-single-rounding", "[solver][line_search]")
+{
+    // Matches the fused multiply-add coefficient by coefficient...
+    Eigen::VectorXd x = Eigen::VectorXd::Random(50), dx = Eigen::VectorXd::Random(50);
+    const double s = 0.3712;
+    const Eigen::VectorXd y = step_along(x, s, dx);
+    for (Eigen::Index i = 0; i < x.size(); ++i)
+        CHECK(y[i] == std::fma(s, dx[i], x[i]));
+
+    // ...which is not what multiply-then-add gives: here the product rounds,
+    // and cancelling against x exposes the lost bits.
+    const double e = std::ldexp(1., -52);
+    Eigen::VectorXd x1(1), dx1(1);
+    x1 << -(1 + 2 * e);
+    dx1 << 1 + e;
+    // volatile keeps the compiler from contracting this into an FMA itself
+    // (clang does so by default within an expression).
+    volatile const double product = (1 + e) * dx1[0];
+    const double sep = x1[0] + product;
+    CHECK(sep == 0.);
+    CHECK(step_along(x1, 1 + e, dx1)[0] == std::ldexp(1., -104));
+}
+
+TEST_CASE("product-rounded-down", "[solver][line_search]")
+{
+    srand(0);
+    for (int i = 0; i < 10000; ++i)
+    {
+        const double a = std::abs(Eigen::VectorXd::Random(1)[0]);
+        const double b = std::abs(Eigen::VectorXd::Random(1)[0]);
+        const double p = product_rounded_down(a, b);
+        // Never above the exact product...
+        CHECK(std::fma(a, b, -p) >= 0);
+        // ...and the next double up is.
+        CHECK(std::fma(a, b, -std::nextafter(p, 2.)) < 0);
+    }
+    // Exact products are left alone, e.g. the power-of-two steps
+    // backtracking produces with the default ratio.
+    CHECK(product_rounded_down(0.25, 0.8125) == 0.203125);
 }

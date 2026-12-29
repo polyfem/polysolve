@@ -68,8 +68,8 @@ namespace polysolve::linear
         json asymmetric_solver_params_;
         json symmetric_solver_params_;
 
-        double final_res_norm_;
-        int num_iterations_;
+        double final_res_norm_ = 0;
+        int num_iterations_ = 0;
     };
 
 } // namespace polysolve::linear

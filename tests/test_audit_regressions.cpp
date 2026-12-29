@@ -1,4 +1,5 @@
 #include <catch2/catch.hpp>
+#include <polysolve/linear/SaddlePointSolver.hpp>
 
 #include <polysolve/nonlinear/Solver.hpp>
 #include <polysolve/nonlinear/descent_strategies/ADAM.hpp>
@@ -111,4 +112,32 @@ TEST_CASE("audit-adam-recurrence", "[audit][solver]")
     strategy.reset(3);
     REQUIRE(strategy.compute_update_direction(problem, x, gradients.col(0), direction));
     CHECK(direction(0) == Approx(-0.2 / 1.0001));
+}
+
+TEST_CASE("audit-saddle-repeated-rhs", "[audit][linear]")
+{
+    const bool direct_inner_solvers = GENERATE(false, true);
+    linear::SaddlePointSolver solver;
+    if (direct_inner_solvers)
+        solver.set_parameters({{"symmetric_solver_name", "Eigen::SparseLU"}, {"asymmetric_solver_name", "Eigen::SparseLU"}});
+    Matrix A(2, 2);
+    A << 2, 1, 1, 0;
+    const StiffnessMatrix sparse = A.sparseView();
+    solver.analyze_pattern(sparse, 1);
+    solver.factorize(sparse);
+    Vector x = Vector::Zero(2), b = Vector::Ones(2);
+    solver.solve(b, x);
+    CHECK((A * x - b).norm() < 1e-10);
+    b << 2, 3;
+    x.setZero();
+    solver.solve(b, x);
+    CHECK((A * x - b).norm() < 1e-10);
+    b.setZero();
+    x.setOnes();
+    solver.solve(b, x);
+    CHECK(x.norm() == 0);
+    json info;
+    solver.get_info(info);
+    CHECK(info["num_iterations"] == 0);
+    CHECK(info["final_res_norm"].get<double>() == 0);
 }

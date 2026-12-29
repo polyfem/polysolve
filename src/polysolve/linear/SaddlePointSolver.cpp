@@ -65,8 +65,8 @@ namespace polysolve::linear
         symmetric_solver_name_ = "Eigen::GMRES";
 #endif
 
-        asymmetric_solver_params_ = {"tolerance", 1e-4};
-        symmetric_solver_params_ = {"tolerance", 1e-4};
+        asymmetric_solver_params_ = {{asymmetric_solver_name_, {{"tolerance", 1e-4}}}};
+        symmetric_solver_params_ = {{symmetric_solver_name_, {{"tolerance", 1e-4}}}};
     }
 
     // Set solver parameters
@@ -155,6 +155,11 @@ namespace polysolve::linear
     void SaddlePointSolver::solve(const Eigen::Ref<const VectorXd> rhs, Eigen::Ref<VectorXd> result)
     {
         assert(rhs.cols() == 1);
+        result.setZero();
+        num_iterations_ = 0;
+        final_res_norm_ = rhs.norm();
+        if (final_res_norm_ <= conv_tol_)
+            return;
         const Eigen::VectorXd Rm = rhs.block(0, 0, precond_num_, 1);
         const Eigen::VectorXd Rc = rhs.block(precond_num_, 0, rhs.size() - precond_num_, 1);
 
@@ -267,6 +272,7 @@ namespace polysolve::linear
             // TODO stopping condition!
             compute_solution(i + 1, alphau, alphap, yu, yp, Wm, Wc, result);
             final_res_norm_ = (Ain_ * result - rhs).norm();
+            num_iterations_ = i + 1;
 
             if (final_res_norm_ < conv_tol_)
             {
@@ -287,7 +293,6 @@ namespace polysolve::linear
             }
         }
 
-        max_iter_ = i;
         // compute_solution(i, alphau, alphap, yu, yp, Wm, Wc, result);
     }
 

@@ -109,7 +109,8 @@ namespace polysolve::linear
     void EigenIterative<SparseSolver>::solve(
         const Ref<const VectorXd> b, Ref<VectorXd> x)
     {
-        assert(x.size() == b.size());
+        if (b.size() != m_A.rows() || x.size() != m_A.cols())
+            throw std::invalid_argument("[EigenIterative] RHS and solution dimensions do not match the matrix.");
         x = m_Solver.solveWithGuess(b, x);
     }
 

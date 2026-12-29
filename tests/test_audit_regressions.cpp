@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 #include <polysolve/linear/SaddlePointSolver.hpp>
+#include <polysolve/linear/EigenSolver.hpp>
+#include <Eigen/IterativeLinearSolvers>
 
 #include <polysolve/nonlinear/Solver.hpp>
 #include <polysolve/nonlinear/descent_strategies/ADAM.hpp>
@@ -141,3 +143,46 @@ TEST_CASE("audit-saddle-repeated-rhs", "[audit][linear]")
     CHECK(info["num_iterations"] == 0);
     CHECK(info["final_res_norm"].get<double>() == 0);
 }
+
+#ifndef POLYSOLVE_LARGE_INDEX
+TEST_CASE("audit-rectangular-least-squares", "[audit][linear]")
+{
+    auto solver = linear::Solver::create("Eigen::LeastSquaresConjugateGradient", "");
+    using ExpectedSolver = linear::EigenIterative<Eigen::LeastSquaresConjugateGradient<StiffnessMatrix, Eigen::LeastSquareDiagonalPreconditioner<double>>>;
+    REQUIRE(dynamic_cast<ExpectedSolver *>(solver.get()) != nullptr);
+    solver->set_tolerance(1e-12);
+
+    Matrix A(3, 2);
+    A << 1, 0, 0, 1, 1, 1;
+    Vector b(3);
+    b << 1, 2, 4;
+    StiffnessMatrix sparse = A.sparseView();
+    Vector x = Vector::Zero(A.cols());
+    solver->analyze_pattern(sparse, 2);
+    solver->factorize(sparse);
+    solver->solve(b, x);
+    // Inconsistent overdetermined systems satisfy A^T(Ax-b)=0.
+    CHECK((A.transpose() * (A * x - b)).norm() < 1e-10);
+    CHECK(x(0) == Approx(4.0 / 3));
+    CHECK(x(1) == Approx(7.0 / 3));
+    CHECK((A * x - b).norm() > 0.1);
+
+    A.resize(2, 3);
+    A << 1, 0, 1, 0, 1, 0;
+    b.resize(2);
+    b << 1, 2;
+    sparse = A.sparseView();
+    x = Vector::Zero(A.cols());
+    solver->analyze_pattern(sparse, 2);
+    solver->factorize(sparse);
+    solver->solve(b, x);
+    CHECK((A * x - b).norm() < 1e-10);
+    // Equal column norms make the diagonal preconditioner identity, so a zero
+    // initial guess yields the solution orthogonal to null(A).
+    const Vector expected = (Vector(3) << 0.5, 2, 0.5).finished();
+    CHECK((x - expected).norm() < 1e-10);
+
+    Vector wrong_size = Vector::Zero(2);
+    CHECK_THROWS_AS(solver->solve(b, wrong_size), std::invalid_argument);
+}
+#endif

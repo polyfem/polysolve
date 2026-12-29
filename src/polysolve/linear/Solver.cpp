@@ -458,7 +458,7 @@ namespace polysolve::linear
         }
         else if (solver == "Eigen::LeastSquaresConjugateGradient")
         {
-            return PrecondHelper<BiCGSTAB, LeastSquareDiagonalPreconditioner<double>>::create(precond, "Eigen::LeastSquaresConjugateGradient");
+            return PrecondHelper<LeastSquaresConjugateGradient, LeastSquareDiagonalPreconditioner<double>>::create(precond, "Eigen::LeastSquaresConjugateGradient");
         }
         else if (solver == "Eigen::DGMRES")
         {

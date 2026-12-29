@@ -56,27 +56,10 @@ namespace polysolve::nonlinear::line_search
             if (m_logger.should_log(spdlog::level::trace))
                 m_logger.trace("ls it: {} {}: {}, {}: {}", cur_iter, log::delta("E"), new_energy - old_energy, log::delta("x"), objFunc.step_norm(delta_x, norm_type));
 
-            if (!criteria(delta_x, objFunc, use_grad_norm, old_energy, old_grad, new_x, new_energy, step_size))
-                continue;
-
-            if (objFunc.is_step_acceptable(x, new_x))
-                break; // found a good step size
-
-            if (objFunc.rejection_kept_problem())
+            if (criteria(delta_x, objFunc, use_grad_norm, old_energy, old_grad, new_x, new_energy, step_size))
             {
-                m_logger.debug("Step of size {} rejected by the problem, which is unchanged; backtracking", step_size);
-                continue;
+                break; // found a good step size
             }
-
-            // Rejected. The problem may have changed its discretization, and
-            // delta_x was computed for the old one, so do not keep searching
-            // along it: fail through the caller's usual path (which restores
-            // x and ends the line search), and the solver computes a new
-            // direction on the problem as it is now. Each line search thus
-            // works on a single, fixed problem.
-            m_logger.debug("Step of size {} rejected by the problem; ending the line search", step_size);
-            problem_changed = true;
-            return 0;
         }
 
         return step_size;

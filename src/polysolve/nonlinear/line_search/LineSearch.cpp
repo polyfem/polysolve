@@ -85,8 +85,6 @@ namespace polysolve::nonlinear::line_search
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "LS begin", m_logger);
 
             cur_iter = 0;
-            problem_changed = false;
-            recompute_requested = false;
 
             initial_energy = objFunc(x);
             if (std::isnan(initial_energy))
@@ -133,14 +131,6 @@ namespace polysolve::nonlinear::line_search
             if (m_logger.should_log(spdlog::level::trace))
                 m_logger.trace("Performing narrow-phase CCD");
             step_size = compute_max_step_size(x, delta_x, objFunc, step_size);
-            if (objFunc.direction_needs_recompute())
-            {
-                m_logger.debug("Line search stopped: objective changed at x, recomputing the direction");
-                if (!std::isnan(step_size))
-                    objFunc.line_search_end();
-                recompute_requested = true;
-                return NaN;
-            }
             if (std::isnan(step_size))
                 return NaN;
         }
@@ -172,31 +162,16 @@ namespace polysolve::nonlinear::line_search
 
         const double descent_step_size = step_size;
 
-        if (problem_changed && objFunc.direction_needs_recompute())
-        {
-            // A step was rejected by is_step_acceptable(), which changed the
-            // objective at x and asked for a new direction: stop without a
-            // step, as after max_step_size(), instead of failing.
-            m_logger.debug("Line search stopped: step rejected and objective changed at x, recomputing the direction");
-            objFunc.solution_changed(x);
-            objFunc.line_search_end();
-            recompute_requested = true;
-            return NaN;
-        }
-
         if (cur_iter >= current_max_step_size_iter() || step_size <= current_min_step_size())
         {
             m_logger.log(is_final_strategy ? spdlog::level::warn : spdlog::level::debug,
                          "Line search failed to find descent step (f(x)={:g} f(x+αΔx)={:g} α_CCD={:g} α={:g}, ||Δx||={:g}  use_grad_norm={} iter={:d})",
                          initial_energy, cur_energy, starting_step_size,
                          step_size, objFunc.step_norm(delta_x, norm_type), use_grad_norm, cur_iter);
-            if (problem_changed)
-                objFunc.line_search_failed_after_rejection();
             objFunc.solution_changed(x);
 
-            // tolerance for rounding error due to multithreading; the energy at
-            // x only has to match if the problem did not change underneath us
-            assert(problem_changed || abs(initial_energy - objFunc(x)) < 1e-15);
+            // tolerance for rounding error due to multithreading
+            assert(abs(initial_energy - objFunc(x)) < 1e-15);
 
             objFunc.line_search_end();
             return NaN;

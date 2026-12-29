@@ -7,6 +7,7 @@ set(test_sources
 	test_linear_solver.cpp
 	test_nonlinear_solver.cpp
 	test_json.cpp
+	test_audit_regressions.cpp
 )
 if(POLYSOLVE_WITH_MIXED_INTEGER)
 	list(APPEND test_sources test_mixed_integer_solver.cpp)

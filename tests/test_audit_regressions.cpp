@@ -1,0 +1,69 @@
+#include <catch2/catch.hpp>
+
+#include <polysolve/nonlinear/Solver.hpp>
+#include <polysolve/nonlinear/descent_strategies/ADAM.hpp>
+#include <spdlog/spdlog.h>
+
+namespace
+{
+    using namespace polysolve;
+    using namespace polysolve::nonlinear;
+    using Vector = Eigen::VectorXd;
+    using Matrix = Eigen::MatrixXd;
+
+    spdlog::logger &audit_logger()
+    {
+        static spdlog::logger logger("audit-regressions");
+        return logger;
+    }
+
+    class AuditQuadratic : public Problem
+    {
+    public:
+        AuditQuadratic(const Matrix &hessian, const Vector &center)
+            : H(hessian), center(center) {}
+
+        double value(const Vector &x) override { return 0.5 * (x - center).dot(H * (x - center)); }
+        void gradient(const Vector &x, Vector &grad) override { grad = H * (x - center); }
+        void hessian(const Vector &, THessian &hessian) override { hessian = H.sparseView(); }
+        void hessian(const Vector &, TMatrix &hessian) override { hessian = H; }
+
+        Matrix H;
+        Vector center;
+    };
+}
+
+TEST_CASE("audit-adam-recurrence", "[audit][solver]")
+{
+    const bool stochastic = GENERATE(false, true);
+    const std::string key = stochastic ? "StochasticADAM" : "ADAM";
+    json parameters = {{key, {{"alpha", 0.2}, {"beta_1", 0.8}, {"beta_2", 0.9}, {"epsilon", 1e-4}}}};
+    if (stochastic)
+        parameters[key]["erase_component_probability"] = 0;
+    ADAM strategy(parameters, stochastic, 1, audit_logger());
+    strategy.reset(3);
+    AuditQuadratic problem(Matrix::Identity(3, 3), Vector::Zero(3));
+    const Vector x = Vector::Zero(3);
+    Vector direction; // A strategy must size its output, also in stochastic mode.
+    const Matrix gradients = (Matrix(3, 5) << 1, -2, 3, 0, -1,
+                               0, 0, 0, 0, 0,
+                               -1e-9, 4e-9, -2e-9, 1e-9, 0).finished();
+    double first_moment[3] = {}, second_moment[3] = {};
+    for (int step = 0; step < gradients.cols(); ++step)
+    {
+        REQUIRE(strategy.compute_update_direction(problem, x, gradients.col(step), direction));
+        REQUIRE(direction.allFinite());
+        for (int j = 0; j < 3; ++j)
+        {
+            const double g = gradients(j, step);
+            first_moment[j] = 0.8 * first_moment[j] + 0.2 * g;
+            second_moment[j] = 0.9 * second_moment[j] + 0.1 * g * g;
+            const double m = first_moment[j] / (1 - std::pow(0.8, step + 1));
+            const double v = second_moment[j] / (1 - std::pow(0.9, step + 1));
+            CHECK(direction(j) == Approx(-0.2 * m / (std::sqrt(v) + 1e-4)).margin(1e-14));
+        }
+    }
+    strategy.reset(3);
+    REQUIRE(strategy.compute_update_direction(problem, x, gradients.col(0), direction));
+    CHECK(direction(0) == Approx(-0.2 / 1.0001));
+}

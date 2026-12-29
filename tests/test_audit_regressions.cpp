@@ -6,6 +6,7 @@
 #include <polysolve/nonlinear/Solver.hpp>
 #include <polysolve/nonlinear/descent_strategies/ADAM.hpp>
 #include <polysolve/nonlinear/descent_strategies/BFGS.hpp>
+#include <polysolve/nonlinear/descent_strategies/LBFGS.hpp>
 #include <polysolve/nonlinear/descent_strategies/Newton.hpp>
 #include <polysolve/nonlinear/descent_strategies/box_constraints/MMA.hpp>
 #include <spdlog/spdlog.h>
@@ -226,5 +227,25 @@ TEST_CASE("audit-bfgs-current-secant", "[audit][solver]")
         REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
         REQUIRE(direction.allFinite());
         CHECK(direction(0) == Approx(expected));
+    }
+}
+
+TEST_CASE("audit-lbfgs-curvature", "[audit][solver]")
+{
+    const double curvature = GENERATE(2.0, -2.0);
+    AuditQuadratic problem(curvature * Matrix::Identity(1, 1), Vector::Zero(1));
+    LBFGS strategy({{"L-BFGS", {{"history_size", 5}}}}, 1, audit_logger());
+    strategy.reset(1);
+    Vector x = Vector::Ones(1), grad = Vector::Constant(1, curvature), direction = Vector::Zero(1);
+    REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
+    x(0) = 0.5;
+    problem.gradient(x, grad);
+    const double expected = curvature > 0 ? -0.5 : 1;
+    for (int retry = 0; retry < 4; ++retry)
+    {
+        REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
+        REQUIRE(direction.allFinite());
+        CHECK(direction(0) == Approx(expected));
+        CHECK(direction.dot(grad) < 0);
     }
 }

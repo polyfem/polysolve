@@ -44,7 +44,11 @@ namespace polysolve::nonlinear
             // y_{i+1} = g_{i+1} - g_i
             assert(m_prev_x.size() == x.size());
             assert(m_prev_grad.size() == grad.size());
-            m_bfgs.add_correction(x - m_prev_x, grad - m_prev_grad);
+            const TVector s = x - m_prev_x;
+            const TVector y = grad - m_prev_grad;
+            const double ys = y.dot(s);
+            if (std::isfinite(ys) && ys > 1e-10 * s.norm() * y.norm())
+                m_bfgs.add_correction(s, y);
 
             // Recursive formula to compute d = -H * g
             m_bfgs.apply_Hv(grad, -Scalar(1), direction);

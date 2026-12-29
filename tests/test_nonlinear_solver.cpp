@@ -711,6 +711,97 @@ TEST_CASE("sample", "[solver]")
     }
 }
 
+TEST_CASE("newton-decrement-convergence", "[solver][newton-decrement]")
+{
+    QuadraticProblem problem;
+    json solver_params = {
+        {"solver", "Newton"},
+        {"newton_decrement_tol", 1e-4},
+        {"grad_norm_tol", 0},
+        {"first_grad_norm_tol", 0},
+        {"rel_grad_norm_tol", 0},
+        {"allow_non_grad_convergence", true}};
+    json linear_solver_params = {{"solver", "Eigen::SimplicialLDLT"}};
+    spdlog::logger logger("newton-decrement-convergence");
+    logger.set_level(spdlog::level::off);
+
+    auto solver = Solver::create(solver_params, linear_solver_params, 1, logger);
+    Problem::TVector x = Problem::TVector::Zero(problem.size());
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NewtonDecrementTolerance);
+    CHECK(solver->current_criteria().iterations == 1);
+    CHECK((x - problem.solutions()[0]).norm() < 1e-12);
+
+    x = problem.solutions()[0];
+    x(2) += 1e-3;
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NewtonDecrementTolerance);
+    CHECK(solver->current_criteria().iterations == 0);
+    CHECK(solver->current_criteria().newtonDecrement == Approx(1e-6));
+}
+
+TEST_CASE("newton-decrement-hessian", "[solver][newton-decrement]")
+{
+    // Model a projection with an eigenvalue floor of 4, above the raw Hessian 2I.
+    class ProjectedQuadratic : public QuadraticProblem
+    {
+    public:
+        void set_project_to_psd(bool value) override { projected = value; }
+        void hessian(const TVector &x, THessian &hessian) override
+        {
+            QuadraticProblem::hessian(x, hessian);
+            if (projected)
+                hessian *= 2;
+        }
+        void hessian(const TVector &x, TMatrix &hessian) override
+        {
+            QuadraticProblem::hessian(x, hessian);
+            if (projected)
+                hessian *= 2;
+        }
+
+        bool projected = false;
+    } problem;
+
+    const std::string strategy = GENERATE(
+        "Newton", "ProjectedNewton", "RegularizedNewton", "RegularizedProjectedNewton",
+        "DenseNewton", "DenseProjectedNewton", "DenseRegularizedNewton", "DenseRegularizedProjectedNewton",
+        "GradientDescent");
+    const bool filtered = GENERATE(false, true);
+    INFO(strategy << ", filtered=" << filtered);
+    const bool dense = strategy.find("Dense") == 0;
+    const bool projected = strategy.find("Projected") != std::string::npos;
+    const bool regularized = strategy.find("Regularized") != std::string::npos;
+    const double hessian_coefficient = (projected ? 4.0 : 2.0) + (regularized ? 2.0 : 0.0);
+    json strategy_params = {{"type", strategy}};
+    if (regularized)
+        strategy_params["reg_weight_min"] = 2.0;
+    json solver_params = {
+        {"solver", json::array({strategy_params})},
+        {"newton_decrement_tol", 100.0},
+        {"allow_non_grad_convergence", true}};
+    json linear_solver_params = {{"solver", dense ? "Eigen::LDLT" : "Eigen::SimplicialLDLT"}};
+    spdlog::logger logger("newton-decrement-hessian");
+    logger.set_level(spdlog::level::off);
+    auto solver = Solver::create(solver_params, linear_solver_params, 1, logger);
+    if (filtered)
+        solver->set_direction_filter([](const Problem::TVector &, Problem::TVector &direction) {
+            direction(0) = 0;
+        });
+
+    Problem::TVector x = Problem::TVector::Zero(problem.size());
+    Problem::TVector grad;
+    problem.gradient(x, grad);
+    if (filtered)
+        grad(0) = 0;
+    const double direction_scale = strategy == "GradientDescent" ? 1.0 : 1.0 / hessian_coefficient;
+    const double expected = 0.5 * hessian_coefficient * direction_scale * direction_scale * grad.squaredNorm();
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NewtonDecrementTolerance);
+    CHECK(solver->current_criteria().iterations == 0);
+    CHECK(solver->current_criteria().newtonDecrement == Approx(expected));
+}
+
 TEST_CASE("iteration-callback", "[solver][callback]")
 {
     Rosenbrock problem;

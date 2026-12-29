@@ -53,6 +53,17 @@ namespace
         Vector normal;
         double offset;
     };
+
+    class AuditCachedQuadratic : public AuditQuadratic
+    {
+    public:
+        using AuditQuadratic::AuditQuadratic;
+        void solution_changed(const Vector &x) override { last_x = x; }
+        void line_search_begin(const Vector &, const Vector &) override { ++begins; }
+        void line_search_end() override { ++ends; }
+        Vector last_x;
+        int begins = 0, ends = 0;
+    };
 }
 
 TEST_CASE("audit-mma-constraint-jacobian", "[audit][solver]")
@@ -248,4 +259,37 @@ TEST_CASE("audit-lbfgs-curvature", "[audit][solver]")
         CHECK(direction(0) == Approx(expected));
         CHECK(direction.dot(grad) < 0);
     }
+}
+
+TEST_CASE("audit-line-search-shortened-endpoint", "[audit][solver]")
+{
+    const bool invalid_energy = GENERATE(false, true);
+    class EndpointProblem : public AuditCachedQuadratic
+    {
+    public:
+        EndpointProblem(bool invalid_energy)
+            : AuditCachedQuadratic(Matrix::Identity(1, 1), Vector::Constant(1, -1)), invalid_energy(invalid_energy) {}
+        bool is_step_valid(const Vector &, const Vector &x) override
+        {
+            return invalid_energy || x(0) < -0.9 || x(0) > -0.1;
+        }
+        double value(const Vector &x) override
+        {
+            if (invalid_energy && x(0) > -0.9 && x(0) < -0.1)
+                return std::numeric_limits<double>::infinity();
+            return AuditCachedQuadratic::value(x);
+        }
+        double max_step_size(const Vector &, const Vector &) override { return 0.5; }
+        bool invalid_energy;
+    } problem(invalid_energy);
+    auto solver = Solver::create({{"solver", "GradientDescent"}, {"line_search", {{"method", "None"}}}}, {}, 1, audit_logger());
+    auto search = solver->line_search();
+    search->set_is_final_strategy(true);
+    search->reset_times();
+    const Vector x = Vector::Zero(1), direction = Vector::Constant(1, -1);
+    problem.solution_changed(x);
+    const double alpha = search->line_search(x, direction, problem);
+    CHECK(std::isnan(alpha));
+    CHECK(problem.begins == problem.ends);
+    CHECK((problem.last_x - x).norm() == 0);
 }

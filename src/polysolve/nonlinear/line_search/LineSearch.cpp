@@ -160,7 +160,14 @@ namespace polysolve::nonlinear::line_search
         }
 
         m_trial_x = x + step_size * delta_x;
-        const double cur_energy = objFunc(m_trial_x);
+        const bool valid_endpoint = std::isfinite(step_size) && objFunc.is_step_valid(x, m_trial_x);
+        const double cur_energy = valid_endpoint ? objFunc(m_trial_x) : NaN;
+        if (!valid_endpoint || !std::isfinite(cur_energy))
+        {
+            objFunc.solution_changed(x);
+            objFunc.line_search_end();
+            return NaN;
+        }
 
         const double descent_step_size = step_size;
 

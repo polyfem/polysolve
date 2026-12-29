@@ -418,9 +418,7 @@ namespace polysolve::nonlinear
             {
                 try
                 {
-                    THessian hessian;
-                    objFunc.hessian(x, hessian);
-                    m_current.newtonDecrement = 0.5 * x.dot(hessian * x);
+                    m_current.newtonDecrement = m_strategies[m_descent_strategy]->compute_newton_decrement(objFunc, x, delta_x);
                 }
                 catch (const std::runtime_error &e)
                 {

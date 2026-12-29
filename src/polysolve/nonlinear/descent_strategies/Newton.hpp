@@ -80,6 +80,8 @@ namespace polysolve::nonlinear
     public:
         bool compute_update_direction(Problem &objFunc, const TVector &x, const TVector &grad, TVector &direction) override;
 
+        double compute_newton_decrement(Problem &objFunc, const TVector &x, const TVector &direction) override;
+
         void reset(const int ndof) override;
         void update_solver_info(json &solver_info, const double per_iteration) override;
         void reset_times() override;

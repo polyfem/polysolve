@@ -179,6 +179,25 @@ namespace polysolve::nonlinear
 
     // =======================================================================
 
+    double Newton::compute_newton_decrement(
+        Problem &objFunc, const TVector &x, const TVector &direction)
+    {
+        // Use the same Hessian construction as the linear solve, including
+        // projection and regularization in the derived Newton strategies.
+        if (is_sparse)
+        {
+            polysolve::StiffnessMatrix hessian;
+            compute_hessian(objFunc, x, hessian);
+            return 0.5 * direction.dot(hessian * direction);
+        }
+        else
+        {
+            Eigen::MatrixXd hessian;
+            compute_hessian(objFunc, x, hessian);
+            return 0.5 * direction.dot(hessian * direction);
+        }
+    }
+
     double Newton::solve_sparse_linear_system(Problem &objFunc,
                                               const TVector &x,
                                               const TVector &grad,

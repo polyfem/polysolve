@@ -50,6 +50,15 @@ namespace polysolve::nonlinear
             const TVector &grad,
             TVector &direction) = 0;
 
+        /// @brief Compute 1/2 direction^T H direction using this strategy's Hessian.
+        virtual double compute_newton_decrement(
+            Problem &objFunc, const TVector &x, const TVector &direction)
+        {
+            Problem::THessian hessian;
+            objFunc.hessian(x, hessian);
+            return 0.5 * direction.dot(hessian * direction);
+        }
+
         /// Keep timings and per-iteration info for update_solver_info (set by the Solver from
         /// /advanced/track_info).
         bool track_info = true;

@@ -2,6 +2,7 @@
 
 #include <polysolve/nonlinear/Solver.hpp>
 #include <polysolve/nonlinear/descent_strategies/ADAM.hpp>
+#include <polysolve/nonlinear/descent_strategies/box_constraints/MMA.hpp>
 #include <spdlog/spdlog.h>
 
 namespace
@@ -31,6 +32,50 @@ namespace
         Matrix H;
         Vector center;
     };
+
+    class AuditLinearConstraint : public Problem
+    {
+    public:
+        AuditLinearConstraint(const Vector &normal, double offset) : normal(normal), offset(offset) {}
+        double value(const Vector &x) override { return normal.dot(x) - offset; }
+        void gradient(const Vector &, Vector &grad) override { grad = normal; }
+        void hessian(const Vector &x, THessian &hessian) override
+        {
+            hessian.resize(x.size(), x.size());
+            hessian.setZero();
+        }
+        Vector normal;
+        double offset;
+    };
+}
+
+TEST_CASE("audit-mma-constraint-jacobian", "[audit][solver]")
+{
+    const bool reverse_constraints = GENERATE(false, true);
+    AuditQuadratic problem(Matrix::Identity(2, 2), Vector::Constant(2, 2));
+    MMA strategy(json::object(), 1, audit_logger());
+    strategy.reset(2);
+    const Vector x = Vector::Zero(2), grad = Vector::Constant(2, -2);
+    const Vector lower = Vector::Constant(2, -1), upper = Vector::Ones(2);
+    Vector values(2), jacobian(4), direction;
+    for (int i = 0; i < 2; ++i)
+    {
+        const int coordinate = reverse_constraints ? 1 - i : i;
+        const Vector normal = Vector::Unit(2, coordinate);
+        const double bound = coordinate == 0 ? 0.2 : 0.3;
+        strategy.add_constraint(std::make_shared<AuditLinearConstraint>(normal, bound));
+        values(i) = -bound;
+        // MMAAux's layout is variable-major: J[variable * m + constraint].
+        for (int j = 0; j < 2; ++j)
+            jacobian(j * 2 + i) = normal(j);
+    }
+    REQUIRE(strategy.compute_boxed_update_direction(problem, x, grad, lower, upper, direction));
+    MMAAux reference(2, 2);
+    Vector expected = x;
+    reference.Update(expected.data(), grad.data(), values.data(), jacobian.data(), lower.data(), upper.data());
+    CHECK((direction - expected).norm() < 1e-12);
+    CHECK(direction(0) <= 0.2);
+    CHECK(direction(1) <= 0.3);
 }
 
 TEST_CASE("audit-adam-recurrence", "[audit][solver]")

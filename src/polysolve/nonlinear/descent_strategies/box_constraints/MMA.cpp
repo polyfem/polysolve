@@ -38,7 +38,7 @@ namespace polysolve::nonlinear
         {
             g(i) = constraints_[i]->value(x);
             constraints_[i]->gradient(x, gradv);
-            dg(Eigen::seqN(0, gradv.size(), m)) = gradv;
+            dg(Eigen::seqN(i, gradv.size(), m)) = gradv;
         }
         std::stringstream ss;
         ss << g.transpose();

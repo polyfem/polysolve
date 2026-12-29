@@ -22,6 +22,7 @@ include(catch2)
 target_link_libraries(unit_tests PUBLIC Catch2::Catch2)
 
 target_link_libraries(unit_tests PUBLIC polysolve::polysolve)
+target_link_libraries(unit_tests PRIVATE LBFGSpp::LBFGSpp)
 if(POLYSOLVE_WITH_MIXED_INTEGER)
 	target_link_libraries(unit_tests PUBLIC polysolve::mixed_integer)
 endif()

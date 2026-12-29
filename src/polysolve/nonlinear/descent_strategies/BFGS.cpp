@@ -43,6 +43,17 @@ namespace polysolve::nonlinear
         }
         else
         {
+            const TVector y = grad - m_prev_grad;
+            const TVector s = x - m_prev_x;
+            const double ys = y.dot(s);
+            const TVector Bs = hess * s;
+            const double sBs = s.dot(Bs);
+            // Skip degenerate or nonpositive curvature pairs. Keeping a positive
+            // definite approximation also handles repeated iterates safely.
+            if (std::isfinite(ys) && std::isfinite(sBs)
+                && ys > 1e-10 * s.norm() * y.norm() && sBs > 0)
+                hess += (y * y.transpose()) / ys - (Bs * Bs.transpose()) / sBs;
+
             const Eigen::VectorXi block_mapping = objFunc.block_mapping();
             if (block_mapping.size() > 0)
                 linear_solver->set_block_mapping(block_mapping);
@@ -59,14 +70,6 @@ namespace polysolve::nonlinear
                 return false;
             }
 
-            TVector y = grad - m_prev_grad;
-            TVector s = x - m_prev_x;
-
-            double y_s = y.dot(s);
-            TVector Bs = hess * s;
-            double sBs = s.transpose() * Bs;
-
-            hess += (y * y.transpose()) / y_s - (Bs * Bs.transpose()) / sBs;
         }
 
         m_prev_x = x;

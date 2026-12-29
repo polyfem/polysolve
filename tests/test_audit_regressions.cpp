@@ -5,6 +5,7 @@
 
 #include <polysolve/nonlinear/Solver.hpp>
 #include <polysolve/nonlinear/descent_strategies/ADAM.hpp>
+#include <polysolve/nonlinear/descent_strategies/BFGS.hpp>
 #include <polysolve/nonlinear/descent_strategies/Newton.hpp>
 #include <polysolve/nonlinear/descent_strategies/box_constraints/MMA.hpp>
 #include <spdlog/spdlog.h>
@@ -203,4 +204,27 @@ TEST_CASE("audit-regularized-newton-reset", "[audit][solver]")
     strategy.reset(1);
     REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
     CHECK(direction(0) == Approx(1.0 / 2.1));
+}
+
+TEST_CASE("audit-bfgs-current-secant", "[audit][solver]")
+{
+    const double curvature = GENERATE(2.0, -2.0);
+    AuditQuadratic problem(curvature * Matrix::Identity(1, 1), Vector::Zero(1));
+    BFGS strategy(json::object(), {{"solver", "Eigen::LDLT"}}, 1, audit_logger());
+    strategy.reset(1);
+    Vector x = Vector::Ones(1), grad = Vector::Constant(1, curvature), direction = Vector::Zero(1);
+    REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
+    x(0) = 0.5;
+    problem.gradient(x, grad);
+    REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
+    // Positive curvature gives B=2 from the current secant. A negative
+    // curvature pair must preserve the initial positive approximation B=1.
+    const double expected = curvature > 0 ? -0.5 : 1.0;
+    CHECK(direction(0) == Approx(expected));
+    for (int retry = 0; retry < 3; ++retry)
+    {
+        REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
+        REQUIRE(direction.allFinite());
+        CHECK(direction(0) == Approx(expected));
+    }
 }

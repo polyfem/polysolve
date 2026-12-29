@@ -145,6 +145,8 @@ namespace polysolve::nonlinear
     {
         Superclass::reset(ndof);
         reg_weight = reg_weight_min;
+        x_cache.resize(0);
+        hessian_cache.resize(0, 0);
     }
 
     // =======================================================================

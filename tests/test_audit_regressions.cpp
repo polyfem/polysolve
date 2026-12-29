@@ -5,6 +5,7 @@
 
 #include <polysolve/nonlinear/Solver.hpp>
 #include <polysolve/nonlinear/descent_strategies/ADAM.hpp>
+#include <polysolve/nonlinear/descent_strategies/Newton.hpp>
 #include <polysolve/nonlinear/descent_strategies/box_constraints/MMA.hpp>
 #include <spdlog/spdlog.h>
 
@@ -186,3 +187,20 @@ TEST_CASE("audit-rectangular-least-squares", "[audit][linear]")
     CHECK_THROWS_AS(solver->solve(b, wrong_size), std::invalid_argument);
 }
 #endif
+
+TEST_CASE("audit-regularized-newton-reset", "[audit][solver]")
+{
+    AuditQuadratic problem(Matrix::Identity(1, 1), Vector::Ones(1));
+    const json parameters = {{"RegularizedNewton", {{"residual_tolerance", 1e-8}, {"reg_weight_min", 0.1}, {"reg_weight_max", 100}, {"reg_weight_inc", 10}}}};
+    RegularizedNewton strategy(true, false, parameters, {{"solver", "Eigen::SimplicialLDLT"}}, 1, audit_logger(), NormType::EUCLIDEAN);
+    Vector x = Vector::Zero(1), grad = Vector::Constant(1, -1), direction = Vector::Zero(1);
+    strategy.reset(1);
+    REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
+    CHECK(direction(0) == Approx(1.0 / 1.1));
+    // Same point and gradient, but a different Hessian in the next solve.
+    problem.H(0, 0) = 2;
+    problem.center(0) = 0.5;
+    strategy.reset(1);
+    REQUIRE(strategy.compute_update_direction(problem, x, grad, direction));
+    CHECK(direction(0) == Approx(1.0 / 2.1));
+}

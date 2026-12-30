@@ -10,6 +10,15 @@ repository root; open `build-doxygen/html/index.html`. Documentation warnings
 fail the build. CI uses Doxygen 1.9.8, matching PolyFEM's deployment. A Markdown
 filter rewrites repository links in the README for the API site as well.
 
+The Doxygen theme in `docs/_doxygen` is copied from PolyFEM's
+`docs/_doxygen` at commit `217265144302feff88ea3535fdf24bc4a1defe69`.
+It includes Doxygen Awesome's sidebar styling, dark-mode toggle, code-copy
+buttons, heading links, and PolyFEM's custom header, footer, and CSS. The header
+uses PolySolve's project metadata and repository URL. The upstream theme's MIT
+license is preserved in that directory. Its jQuery dependency is vendored from
+Doxygen 1.9.8's `templates/html/jquery.js` so the copied theme also works with
+newer local Doxygen versions that no longer bundle jQuery.
+
 To generate website pages locally, use a JSON Specification Engine checkout
 (the revision in `cmake/recipes/jse.cmake` is tested in CI):
 

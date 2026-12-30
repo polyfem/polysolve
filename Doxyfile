@@ -18,7 +18,26 @@ WARN_AS_ERROR          = YES
 WARN_LOGFILE           = build-doxygen/warnings.log
 GENERATE_HTML          = YES
 HTML_OUTPUT            = html
+HTML_HEADER            = docs/_doxygen/header.html
+HTML_FOOTER            = docs/_doxygen/footer.html
+HTML_EXTRA_STYLESHEET  = docs/_doxygen/doxygen-awesome.css \
+                         docs/_doxygen/doxygen-awesome-sidebar-only.css \
+                         docs/_doxygen/doxygen-awesome-sidebar-only-darkmode-toggle.css \
+                         docs/_doxygen/custom.css
+HTML_EXTRA_FILES       = docs/_doxygen/doxygen-awesome-darkmode-toggle.js \
+                         docs/_doxygen/doxygen-awesome-fragment-copy-button.js \
+                         docs/_doxygen/doxygen-awesome-paragraph-link.js \
+                         docs/_doxygen/jquery.js \
+                         docs/_doxygen/favicon.ico
+HTML_COLORSTYLE_HUE    = 220
+HTML_COLORSTYLE_SAT    = 100
+HTML_COLORSTYLE_GAMMA  = 80
+HTML_DYNAMIC_MENUS     = YES
+HTML_DYNAMIC_SECTIONS  = NO
 GENERATE_TREEVIEW      = YES
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = YES
+TREEVIEW_WIDTH         = 250
 SEARCHENGINE           = YES
 SOURCE_BROWSER         = YES
 INLINE_SOURCES         = NO

@@ -293,3 +293,53 @@ TEST_CASE("audit-line-search-shortened-endpoint", "[audit][solver]")
     CHECK(problem.begins == problem.ends);
     CHECK((problem.last_x - x).norm() == 0);
 }
+
+TEST_CASE("audit-line-search-callback-state", "[audit][solver]")
+{
+    const int mode = GENERATE(0, 1, 2, 3, 4, 5);
+    INFO("mode=" << mode);
+    class CallbackProblem : public AuditCachedQuadratic
+    {
+    public:
+        CallbackProblem(int mode) : AuditCachedQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)), mode(mode) {}
+        double max_step_size(const Vector &, const Vector &) override
+        {
+            if (mode == 1) return 0;
+            if (mode == 2) return std::numeric_limits<double>::quiet_NaN();
+            if (mode == 3) throw std::runtime_error("CCD failure");
+            return mode == 5 ? 0.5 : 1;
+        }
+        bool is_step_valid(const Vector &, const Vector &x) override
+        {
+            return mode != 5 || x(0) < 0.1 || x(0) > 0.9;
+        }
+        double value(const Vector &x) override
+        {
+            return mode == 4 ? std::numeric_limits<double>::infinity() : AuditCachedQuadratic::value(x);
+        }
+        int mode;
+    } problem(mode);
+    auto solver = Solver::create({{"solver", "GradientDescent"}}, {}, 1, audit_logger());
+    auto search = solver->line_search();
+    search->set_is_final_strategy(true);
+    search->reset_times();
+    const Vector x = Vector::Zero(1), direction = Vector::Ones(1);
+    problem.solution_changed(x);
+    double alpha = std::numeric_limits<double>::quiet_NaN();
+    if (mode == 3)
+        REQUIRE_THROWS_AS(search->line_search(x, direction, problem), std::runtime_error);
+    else
+        alpha = search->line_search(x, direction, problem);
+    CHECK(problem.begins == (mode == 4 ? 0 : 1));
+    CHECK(problem.ends == problem.begins);
+    if (mode == 0)
+    {
+        REQUIRE(alpha == 1);
+        CHECK((problem.last_x - (x + alpha * direction)).norm() == 0);
+    }
+    else
+    {
+        CHECK(std::isnan(alpha));
+        CHECK((problem.last_x - x).norm() == 0);
+    }
+}

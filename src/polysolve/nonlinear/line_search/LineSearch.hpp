@@ -139,7 +139,7 @@ namespace polysolve::nonlinear::line_search
         double min_step_size_final;
         int max_step_size_iter_final;
 
-        bool is_final_strategy;
+        bool is_final_strategy = false;
 
         double default_init_step_size;
     };

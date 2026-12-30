@@ -17,10 +17,43 @@
 #endif
 
 #include <cfenv>
+#include <exception>
 
 namespace polysolve::nonlinear::line_search
 {
     static constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
+
+    namespace
+    {
+        struct LineSearchState
+        {
+            Problem &problem;
+            const Problem::TVector &initial_x, &trial_x;
+            bool begun = false, accepted = false;
+
+            void finish()
+            {
+                std::exception_ptr error;
+                try { problem.solution_changed(accepted ? trial_x : initial_x); }
+                catch (...) { error = std::current_exception(); }
+                try { if (begun) problem.line_search_end(); }
+                catch (...) { if (!error) error = std::current_exception(); }
+                if (error)
+                    std::rethrow_exception(error);
+            }
+
+            ~LineSearchState() noexcept(false)
+            {
+                if (std::uncaught_exceptions() > 0)
+                {
+                    // Preserve the original exception while still attempting both callbacks.
+                    try { finish(); } catch (...) {}
+                }
+                else
+                    finish();
+            }
+        };
+    }
 
     std::shared_ptr<LineSearch> LineSearch::create(const json &params, spdlog::logger &logger)
     {
@@ -78,6 +111,7 @@ namespace polysolve::nonlinear::line_search
         const TVector &delta_x,
         Problem &objFunc)
     {
+        LineSearchState state{objFunc, x, m_trial_x};
         // ----------------
         // Begin linesearch
         // ----------------
@@ -89,7 +123,7 @@ namespace polysolve::nonlinear::line_search
             cur_iter = 0;
 
             initial_energy = objFunc(x);
-            if (std::isnan(initial_energy))
+            if (!std::isfinite(initial_energy))
             {
                 m_logger.error("Original energy in line search is nan!");
                 return NaN;
@@ -125,6 +159,7 @@ namespace polysolve::nonlinear::line_search
         {
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "Line Search Begin - CCD broad-phase", broad_phase_ccd_time, m_logger);
             m_trial_x = x + step_size * delta_x;
+            state.begun = true;
             objFunc.line_search_begin(x, m_trial_x);
         }
 
@@ -139,8 +174,7 @@ namespace polysolve::nonlinear::line_search
 
         const double collision_free_step_size = step_size;
 
-        if (objFunc.grad_norm(initial_grad, norm_type) < 1e-30)
-            return step_size;
+        const bool zero_gradient = objFunc.grad_norm(initial_grad, norm_type) < 1e-30;
 
         // TODO: Fix this
         const bool use_grad_norm = objFunc.grad_norm(initial_grad, norm_type) < use_grad_norm_tol * objFunc.grad_norm_rescaling(norm_type);
@@ -149,6 +183,7 @@ namespace polysolve::nonlinear::line_search
         // ----------------------
         // Find descent step size
         // ----------------------
+        if (!zero_gradient)
         {
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "energy min in LS", classical_line_search_time, m_logger);
             step_size = compute_descent_step_size(x, delta_x, objFunc, use_grad_norm, initial_energy, initial_grad, step_size);
@@ -164,8 +199,6 @@ namespace polysolve::nonlinear::line_search
         const double cur_energy = valid_endpoint ? objFunc(m_trial_x) : NaN;
         if (!valid_endpoint || !std::isfinite(cur_energy))
         {
-            objFunc.solution_changed(x);
-            objFunc.line_search_end();
             return NaN;
         }
 
@@ -177,18 +210,7 @@ namespace polysolve::nonlinear::line_search
                          "Line search failed to find descent step (f(x)={:g} f(x+αΔx)={:g} α_CCD={:g} α={:g}, ||Δx||={:g}  use_grad_norm={} iter={:d})",
                          initial_energy, cur_energy, starting_step_size,
                          step_size, objFunc.step_norm(delta_x, norm_type), use_grad_norm, cur_iter);
-            objFunc.solution_changed(x);
-
-            // tolerance for rounding error due to multithreading
-            assert(abs(initial_energy - objFunc(x)) < 1e-15);
-
-            objFunc.line_search_end();
             return NaN;
-        }
-
-        {
-            POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "LS end", m_logger);
-            objFunc.line_search_end();
         }
 
         if (m_logger.should_log(spdlog::level::debug))
@@ -196,6 +218,7 @@ namespace polysolve::nonlinear::line_search
                 "Line search finished (nan_free_step_size={} collision_free_step_size={} descent_step_size={} final_step_size={})",
                 nan_free_step_size, collision_free_step_size, descent_step_size, step_size);
 
+        state.accepted = true;
         return step_size;
     }
 
@@ -248,11 +271,10 @@ namespace polysolve::nonlinear::line_search
 
         // Find step that is collision free
         double max_step_size = objFunc.max_step_size(x, m_trial_x);
-        if (max_step_size == 0)
+        if (!std::isfinite(max_step_size) || max_step_size <= 0)
         {
             m_logger.log(is_final_strategy ? spdlog::level::err : spdlog::level::debug,
                          "Line search failed because CCD produced a stepsize of zero!");
-            objFunc.line_search_end();
             return NaN;
         }
 

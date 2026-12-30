@@ -618,3 +618,38 @@ TEST_CASE("audit-amgcl-schur-defaults", "[audit][linear]")
     CHECK(out["precond"]["usolver"]["solver"]["maxiter"] == (supplied_velocity ? 7 : 100));
     CHECK(out["precond"]["psolver"]["solver"]["maxiter"] == (supplied_pressure ? 9 : 100));
 }
+
+#ifdef POLYSOLVE_WITH_HYPRE
+TEST_CASE("audit-hypre-preconditioner-cycles", "[audit][linear]")
+{
+    const int side = 20, n = side * side;
+    std::vector<Eigen::Triplet<double>> entries;
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x)
+        {
+            const int i = y * side + x;
+            entries.emplace_back(i, i, 4);
+            if (x > 0) entries.emplace_back(i, i - 1, -1);
+            if (x + 1 < side) entries.emplace_back(i, i + 1, -1);
+            if (y > 0) entries.emplace_back(i, i - side, -1);
+            if (y + 1 < side) entries.emplace_back(i, i + side, -1);
+        }
+    StiffnessMatrix A(n, n);
+    A.setFromTriplets(entries.begin(), entries.end());
+    const Vector b = Vector::Ones(n);
+    double residual[2] = {};
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        auto solver = linear::Solver::create("Hypre", "");
+        solver->set_parameters({{"Hypre", {{"max_iter", 1}, {"pre_max_iter", pass == 0 ? 1 : 3}, {"tolerance", 1e-14}}}});
+        solver->analyze_pattern(A, n);
+        solver->factorize(A);
+        Vector x = Vector::Zero(n);
+        REQUIRE_NOTHROW(solver->solve(b, x));
+        residual[pass] = (A * x - b).norm();
+        REQUIRE(std::isfinite(residual[pass]));
+    }
+    INFO("one cycle=" << residual[0] << ", three cycles=" << residual[1]);
+    CHECK(residual[1] < 0.9 * residual[0]);
+}
+#endif

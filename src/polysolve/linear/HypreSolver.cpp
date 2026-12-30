@@ -471,6 +471,8 @@ namespace polysolve::linear
         {
             HypreBoomerAMG_SetDefaultOptions(precond);
         }
+        // Apply the requested number of V-cycles after the CPU/GPU defaults.
+        HYPRE_BoomerAMGSetMaxIter(precond, pre_max_iter_);
 
         if (dimension_ > 1)
         {

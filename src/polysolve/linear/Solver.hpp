@@ -115,6 +115,11 @@ namespace polysolve::linear
         /// Set block mapping for multigrid solvers
         virtual void set_block_mapping(const Eigen::VectorXi &block_mapping) {}
 
+    protected:
+        /// @brief Throw if a non-empty block mapping does not give one of the block_size functions to every row
+        static void check_block_mapping(const Eigen::VectorXi &block_mapping, const int block_size, const Eigen::Index rows);
+
+    public:
         /// If the problem is nullspace for multigrid solvers
         virtual void set_is_nullspace(const VectorXd &x) {}
 

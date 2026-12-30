@@ -2,6 +2,9 @@
 
 #include <unsupported/Eigen/SparseExtra>
 
+#include <stdexcept>
+#include <string>
+
 ////////////////////////////////////////////////////////////////////////////////
 
 namespace polysolve::linear
@@ -72,6 +75,9 @@ namespace polysolve::linear
     // Set solver parameters
     void SaddlePointSolver::set_parameters(const json &params)
     {
+        if (params.contains("SaddlePointSolver")) // from the JSON settings
+            set_parameters(params["SaddlePointSolver"]);
+
         if (params.contains("max_iter"))
         {
             max_iter_ = params["max_iter"];
@@ -110,14 +116,16 @@ namespace polysolve::linear
     void SaddlePointSolver::get_info(json &params) const
     {
         params["num_iterations"] = num_iterations_;
-        params["final_res_norm"] = final_res_norm_;
+        params["final_res_norm"] = final_res_norm_; // relative to the right-hand side
     }
 
     ////////////////////////////////////////////////////////////////////////////////
 
     void SaddlePointSolver::factorize(const StiffnessMatrix &Ain)
     {
-        assert(precond_num_ > 0);
+        if (precond_num_ <= 0 || precond_num_ > Ain.rows())
+            throw std::invalid_argument("[SaddlePointSolver] the first block has " + std::to_string(precond_num_)
+                                        + " rows, out of " + std::to_string(Ain.rows()));
         Ain_ = Ain;
         // A = M.A(1:ablock-1, 1:ablock-1);
         // B = M.A(1:ablock-1, ablock:end);
@@ -157,8 +165,9 @@ namespace polysolve::linear
         assert(rhs.cols() == 1);
         result.setZero();
         num_iterations_ = 0;
-        final_res_norm_ = rhs.norm();
-        if (final_res_norm_ == 0)
+        final_res_norm_ = 0;
+        const double rhs_norm = rhs.norm();
+        if (rhs_norm == 0)
             return;
         const Eigen::VectorXd Rm = rhs.block(0, 0, precond_num_, 1);
         const Eigen::VectorXd Rc = rhs.block(precond_num_, 0, rhs.size() - precond_num_, 1);
@@ -180,8 +189,11 @@ namespace polysolve::linear
         asymmetric_solver->set_parameters(asymmetric_solver_params_);
         symmetric_solver->set_parameters(symmetric_solver_params_);
 
-        symmetric_solver->analyze_pattern(Ss, Ss.rows());
-        symmetric_solver->factorize(Ss);
+        if (Ss.rows() > 0) // otherwise there is only the first block
+        {
+            symmetric_solver->analyze_pattern(Ss, Ss.rows());
+            symmetric_solver->factorize(Ss);
+        }
 
         int i;
         for (i = 0; i < max_iter_; ++i)
@@ -206,7 +218,8 @@ namespace polysolve::linear
             // 3
             // iters{i}.yp = bicgstab(Ss, Rcst, eps_cg, 10000);
             assert(Rcst.size() == yp[i].size());
-            symmetric_solver->solve(Rcst, yp[i]);
+            if (Ss.rows() > 0)
+                symmetric_solver->solve(Rcst, yp[i]);
 
             // 4
             // Rmst = iters{i}.Rms - Bs*iters{i}.yp;
@@ -271,10 +284,11 @@ namespace polysolve::linear
 
             // TODO stopping condition!
             compute_solution(i + 1, alphau, alphap, yu, yp, Wm, Wc, result);
-            final_res_norm_ = (Ain_ * result - rhs).norm();
+            const double residual_norm = (Ain_ * result - rhs).norm();
+            final_res_norm_ = residual_norm / rhs_norm;
             num_iterations_ = i + 1;
 
-            if (final_res_norm_ < conv_tol_)
+            if (residual_norm < conv_tol_)
             {
                 break;
             }

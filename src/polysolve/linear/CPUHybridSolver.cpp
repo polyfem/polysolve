@@ -83,6 +83,16 @@ namespace polysolve::linear
     {
         if (myid == 0)
         {
+            // An error past this point is on every rank, and ends the process: check the types here.
+            if (params.contains("CPUHybrid"))
+            {
+                for (const auto &[key, value] : params["CPUHybrid"].items())
+                {
+                    const bool valid = key == "subdomain_factorization" ? value.is_string() : (value.is_number() || value.is_boolean());
+                    if (!valid)
+                        throw std::invalid_argument("[CPUHybrid] invalid value for " + key + ": " + value.dump());
+                }
+            }
             send_command(CMD_SET_PARAMETERS);
         }
 
@@ -501,6 +511,7 @@ namespace polysolve::linear
 
         if (myid == 0)
         {
+            check_block_mapping(block_mapping_, dimension_, rhs.size()); // before the workers wait for this rank
             send_command(CMD_SOLVE);
         }
 
@@ -567,6 +578,7 @@ namespace polysolve::linear
             HYPRE_BoomerAMGCreate(&precond);
 
             HypreBoomerAMG_SetDefaultOptions(precond);
+            HYPRE_BoomerAMGSetStrongThreshold(precond, theta);
             if (dimension_ > 1)
             {
                 HypreBoomerAMG_SetElasticityOptions(
@@ -576,8 +588,6 @@ namespace polysolve::linear
 
                 if (block_mapping_.size() > 0)
                 {
-                    assert(block_mapping_.size() == problem_size);
-
                     // HYPRE_IJMatrixCreate for this rank used the global row range
                     // [starts[myid], ends[myid]], so dof_func must be the matching
                     // *local* slice of the (globally-indexed) mapping -- each rank
@@ -647,7 +657,9 @@ namespace polysolve::linear
             Eigen::VectorXd A_times_result;
             matmul(shared_result, buffer);
             buffer = shared_rhs - buffer;
-            final_res_norm = sqrt(dot(buffer, buffer));
+            // Relative to the right-hand side, as the other solvers report it
+            const double rhs_norm = sqrt(dot(shared_rhs, shared_rhs));
+            final_res_norm = sqrt(dot(buffer, buffer)) / (rhs_norm > 0 ? rhs_norm : 1.);
             SPDLOG_TRACE("[{}] [pcg_solve] [{:.6f}] [pcg_iters={}] [residual={}]", name(), elapsed_seconds(phase_begin), num_iterations, final_res_norm);
         }
 

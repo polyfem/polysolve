@@ -298,7 +298,7 @@ namespace polysolve::linear
 
     void HypreSolver::factorize(const StiffnessMatrix &Ain)
     {
-        assert(precond_num_ > 0);
+        assert(precond_num_ >= 0);
         assert(Ain.rows() == Ain.cols());
 
         destroy_matrix();
@@ -432,6 +432,7 @@ namespace polysolve::linear
         assert(!rank_matrices_.empty());
         assert(result.size() == rhs.size());
         assert(rhs.size() == rank_matrices_.back().iupper + 1);
+        check_block_mapping(block_mapping_, dimension_, rhs.size());
 
         on_each_rank([&](const int rank) { solve_rank(rhs.data(), result.data(), rank); });
     }
@@ -474,8 +475,8 @@ namespace polysolve::linear
             else
             {
                 HypreBoomerAMG_SetDefaultOptions(precond);
-                HYPRE_BoomerAMGSetStrongThreshold(precond, theta);
             }
+            HYPRE_BoomerAMGSetStrongThreshold(precond, theta);
             // Apply the requested number of V-cycles after the CPU/GPU defaults.
             HYPRE_BoomerAMGSetMaxIter(precond, pre_max_iter_);
 

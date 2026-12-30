@@ -107,6 +107,17 @@ namespace polysolve::linear
         }
     }
 
+    void Solver::check_block_mapping(const Eigen::VectorXi &block_mapping, const int block_size, const Eigen::Index rows)
+    {
+        if (block_size <= 1 || block_mapping.size() == 0)
+            return; // not used
+        if (block_mapping.size() != rows)
+            throw std::invalid_argument("The block mapping has " + std::to_string(block_mapping.size())
+                                        + " entries, but the matrix has " + std::to_string(rows) + " rows");
+        if (block_mapping.minCoeff() < 0 || block_mapping.maxCoeff() >= block_size)
+            throw std::invalid_argument("The block mapping has entries outside of [0, " + std::to_string(block_size) + ")");
+    }
+
     void Solver::select_valid_solver(json &params, spdlog::logger &logger)
     {
         // if solver is an array, pick the first available
@@ -631,6 +642,7 @@ namespace polysolve::linear
             "Eigen::GMRES",
             "Eigen::MINRES",
 #endif
+            "SaddlePointSolver",
             "Eigen::PartialPivLU",
             "Eigen::FullPivLU",
             "Eigen::HouseholderQR",

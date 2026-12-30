@@ -1,6 +1,7 @@
 //////////////////////////////////////////////////////////////////////////
 #include <polysolve/Types.hpp>
 #include <polysolve/linear/FEMSolver.hpp>
+#include <polysolve/linear/Symmetry.hpp>
 
 #include <polysolve/Utils.hpp>
 
@@ -1440,5 +1441,28 @@ TEST_CASE("cusolverdn_5cubes", "[solver]")
 
         const double err = (A * x - b).norm();
         REQUIRE(err < 1e-8);
+    }
+}
+
+TEST_CASE("audit-part3-local-symmetry-classifier", "[audit][linear]")
+{
+    const double scale = GENERATE(1e-200, 1.0, 1e200);
+    const int stiff = GENERATE(0, 1, 2);
+    const int i = (stiff + 1) % 3, j = (stiff + 2) % 3;
+    StiffnessMatrix A(3, 3);
+    A.insert(stiff, stiff) = 1e15 * scale;
+    A.insert(i, i) = 2 * scale;
+    A.insert(j, j) = 3 * scale;
+    A.insert(i, j) = scale;
+    CHECK_FALSE(polysolve::linear::detail::is_symmetric(A, 1e-12));
+    A.coeffRef(j, i) = scale * (1 + 1e-14);
+    CHECK(polysolve::linear::detail::is_symmetric(A, 1e-12));
+    Eigen::SparseMatrix<double, Eigen::RowMajor> csr = A;
+    CHECK(polysolve::linear::detail::is_symmetric(csr, 1e-12));
+    for (const double bad : {std::numeric_limits<double>::infinity(),
+                              std::numeric_limits<double>::quiet_NaN()})
+    {
+        csr.coeffRef(stiff, stiff) = bad;
+        CHECK_FALSE(polysolve::linear::detail::is_symmetric(csr, 1e-12));
     }
 }

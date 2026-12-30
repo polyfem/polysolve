@@ -93,6 +93,32 @@ namespace
 // ---------------------------------------------------------------------------- cuDSS
 #if defined(POLYSOLVE_WITH_CUDSS)
 
+TEST_CASE("gpu-review-cudss-local-symmetry-transitions", "[gpu-review][cudss]")
+{
+    StiffnessMatrix A(3, 3);
+    A.insert(0, 0) = 1e15;
+    A.insert(1, 1) = 2;
+    A.insert(2, 2) = 3;
+    A.insert(1, 2) = 1;
+    A.insert(2, 1) = 1; // retain the pattern during all transitions
+    auto solver = make("cuDSS");
+    solver->analyze_pattern(A, 3);
+    const Eigen::Vector3d expected(0, 1, 2);
+    for (const double transpose_entry : {1.0, 0.0, 1.0})
+    {
+        A.coeffRef(2, 1) = transpose_entry;
+        solver->factorize(A);
+        const Eigen::VectorXd b = A * expected;
+        Eigen::VectorXd x = Eigen::VectorXd::Zero(3);
+        solver->solve(b, x);
+        CHECK((x - expected).norm() < 1e-9);
+        CHECK((A * x - b).norm() < 1e-9); // b's stiff component is zero
+    }
+    A.coeffRef(0, 0) = std::numeric_limits<double>::quiet_NaN();
+    CHECK_THROWS_AS(solver->factorize(A), std::invalid_argument);
+    CHECK_THROWS_AS(solver->analyze_pattern(A, 3), std::invalid_argument);
+}
+
 // Numerical failures are only reported in CUDSS_DATA_INFO and CUDSS_DATA_NPIVOTS.
 TEST_CASE("gpu-review-cudss-singular", "[gpu-review][cudss]")
 {

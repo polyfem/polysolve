@@ -1,4 +1,5 @@
 #include "cuDSS.hpp"
+#include "Symmetry.hpp"
 
 #include <chrono>
 #include <iostream>
@@ -50,14 +51,15 @@ namespace polysolve::linear
                 throw std::invalid_argument("[cuDSS] Expected a nonempty square matrix with 32-bit CSR indices.");
             Eigen::SparseMatrix<double, Eigen::RowMajor, int> result = A;
             result.makeCompressed();
+            if (!result.coeffs().allFinite())
+                throw std::invalid_argument("[cuDSS] Matrix coefficients must be finite.");
             return result;
         }
 
         // Up to round-off, which assembly leaves in the off-diagonal pairs.
         bool is_symmetric(const Eigen::SparseMatrix<double, Eigen::RowMajor, int> &A)
         {
-            const Eigen::SparseMatrix<double, Eigen::RowMajor, int> At = A.transpose();
-            return !((A - At).norm() > 1e-12 * A.norm());
+            return detail::is_symmetric(A, 1e-12);
         }
 
         double elapsed_seconds(const std::chrono::time_point<clock> &begin)
@@ -201,8 +203,8 @@ namespace polysolve::linear
             || !std::equal(m_row_offsets.begin(), m_row_offsets.end(), csr.outerIndexPtr())
             || !std::equal(m_column_indices.begin(), m_column_indices.end(), csr.innerIndexPtr()))
             throw std::invalid_argument("[cuDSS] Sparsity pattern changed; call analyze_pattern again.");
-        if (m_symmetric && !is_symmetric(csr))
-            analyze_pattern(A, 0); // same pattern, but it needs LU instead of LDL^T
+        if (m_symmetric != is_symmetric(csr))
+            analyze_pattern(A, 0); // same pattern, different numerical matrix type
         auto phase_begin = clock::now();
         CHECK_CUDA(cudaMemcpy(d_csrValues, csr.valuePtr(), m_nnz * sizeof(double), cudaMemcpyHostToDevice));
 

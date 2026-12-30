@@ -3,6 +3,7 @@ set(SOURCES
     FEMSolver.hpp
     Solver.cpp
     Solver.hpp
+    Symmetry.hpp
     AMGCL.cpp
     AMGCL.hpp
     EigenSolver.hpp

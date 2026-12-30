@@ -204,6 +204,10 @@ namespace polysolve::nonlinear::line_search
         }
 
         m_trial_x = x + step_size * delta_x;
+        // The energy can depend on what solution_changed computes. The descent search has called it at
+        // its last step, but it is skipped for a zero gradient.
+        if (std::isfinite(step_size) && (m_solution.size() != m_trial_x.size() || m_solution != m_trial_x))
+            change_solution(objFunc, m_trial_x);
         const bool valid_endpoint = std::isfinite(step_size)
                                     && (step_size == m_validated_step || objFunc.is_step_valid(x, m_trial_x));
         const double cur_energy = valid_endpoint ? objFunc(m_trial_x) : NaN;

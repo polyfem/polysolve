@@ -9,10 +9,11 @@ namespace polysolve::nonlinear
                const json &linear_solver_params,
                const double characteristic_length,
                spdlog::logger &logger,
-               const int dimension)
+               const int dimension,
+               const bool strict_validation)
         : Superclass(solver_params, characteristic_length, logger)
     {
-        linear_solver = polysolve::linear::Solver::create(linear_solver_params, logger, true, dimension);
+        linear_solver = polysolve::linear::Solver::create(linear_solver_params, logger, strict_validation, dimension);
         if (!linear_solver->is_dense())
             log_and_throw_error(logger, "BFGS linear solver must be dense, instead got {}", linear_solver->name());
     }

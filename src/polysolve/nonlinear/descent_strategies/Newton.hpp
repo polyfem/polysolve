@@ -19,7 +19,8 @@ namespace polysolve::nonlinear
             const double characteristic_length,
             spdlog::logger &logger,
             const NormType norm_type,
-            const int dimension = 1);
+            const int dimension = 1,
+            const bool strict_validation = true);
 
     protected:
         Newton(const bool sparse,
@@ -29,7 +30,8 @@ namespace polysolve::nonlinear
                const double characteristic_length,
                spdlog::logger &logger,
                const NormType norm_type,
-               const int dimension = 1);
+               const int dimension = 1,
+               const bool strict_validation = true);
 
     public:
         Newton(const bool sparse,
@@ -38,7 +40,8 @@ namespace polysolve::nonlinear
                const double characteristic_length,
                spdlog::logger &logger,
                const NormType norm_type,
-               const int dimension = 1);
+               const int dimension = 1,
+               const bool strict_validation = true);
 
         std::string name() const override { return internal_name() + "Newton"; }
 
@@ -99,7 +102,8 @@ namespace polysolve::nonlinear
                         const double characteristic_length,
                         spdlog::logger &logger,
                         const NormType norm_type,
-                        const int dimension = 1);
+                        const int dimension = 1,
+                        const bool strict_validation = true);
 
         std::string name() const override { return internal_name() + "ProjectedNewton"; }
 
@@ -124,7 +128,8 @@ namespace polysolve::nonlinear
                           const double characteristic_length,
                           spdlog::logger &logger,
                           const NormType norm_type,
-                          const int dimension = 1);
+                          const int dimension = 1,
+                          const bool strict_validation = true);
 
         std::string name() const override
         {

@@ -694,3 +694,30 @@ TEST_CASE("audit-fem-scale-independent-pruning", "[audit][linear]")
     const Vector expected = (Vector(3) << 1, 2, 0).finished();
     CHECK((x - expected).norm() < 1e-12);
 }
+
+TEST_CASE("audit-fem-reduced-block-split", "[audit][linear]")
+{
+    class SplitSolver : public linear::Solver
+    {
+    public:
+        SplitSolver() : inner(linear::Solver::create("Eigen::SimplicialLDLT", "")) {}
+        std::string name() const override { return "SplitCheckingSolver"; }
+        void analyze_pattern(const StiffnessMatrix &A, int split) override
+        {
+            observed_split = split;
+            inner->analyze_pattern(A, split);
+        }
+        void factorize(const StiffnessMatrix &A) override { inner->factorize(A); }
+        void solve(const Ref<const VectorXd> b, Ref<VectorXd> x) override { inner->solve(b, x); }
+        int observed_split = -1;
+        std::unique_ptr<linear::Solver> inner;
+    } solver;
+    StiffnessMatrix A(3, 3);
+    A.insert(1, 1) = 2;
+    A.insert(2, 2) = 3;
+    A.makeCompressed();
+    Vector b = (Vector(3) << 0, 2, 3).finished(), x = Vector::Zero(3);
+    REQUIRE_NOTHROW(linear::dirichlet_solve(solver, A, b, {}, x, 2, "", false, true));
+    CHECK(solver.observed_split == 1);
+    CHECK((x - (Vector(3) << 0, 1, 1).finished()).norm() < 1e-12);
+}

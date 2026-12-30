@@ -9,6 +9,7 @@
 #endif
 
 #include <unsupported/Eigen/SparseExtra>
+#include <algorithm>
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -228,7 +229,9 @@ namespace polysolve::linear
             }
 
             Eigen::VectorXd us = u;
-            solver.analyze_pattern(As, precond_num);
+            const int reduced_precond_num = std::count_if(valid.begin(), valid.end(),
+                                                         [precond_num](int index) { return index < precond_num; });
+            solver.analyze_pattern(As, reduced_precond_num);
             solver.factorize(As);
             solver.solve(gs, us);
             f = g;

@@ -1458,3 +1458,26 @@ TEST_CASE("audit-part3-box-step-feasibility", "[audit][solver]")
     CHECK(x(0) > 0.5);
     CHECK(x(0) <= problem.upper);
 }
+
+TEST_CASE("audit-part3-saddle-singular-approximate-schur", "[audit][linear]")
+{
+    const bool direct = GENERATE(false, true);
+    linear::SaddlePointSolver solver;
+    if (direct)
+        solver.set_parameters({{"symmetric_solver_name", "Eigen::SparseLU"}, {"asymmetric_solver_name", "Eigen::SparseLU"}});
+    Matrix A(3, 3);
+    A << 1, 0.5, 1, 0.5, 1, 0, 1, 0, 1;
+    REQUIRE(std::abs(A.determinant()) > 0.1);
+    REQUIRE(A.topLeftCorner(2, 2).llt().info() == Eigen::Success);
+    StiffnessMatrix sparse = A.sparseView();
+    solver.analyze_pattern(sparse, 2);
+    Vector b = Vector::Ones(3), x = Vector::Zero(3);
+    CHECK_THROWS([&] { solver.factorize(sparse); solver.solve(b, x); }());
+    // Failure must not poison subsequent valid factorizations and solves.
+    A(2, 2) = 0;
+    sparse = A.sparseView();
+    solver.analyze_pattern(sparse, 2);
+    solver.factorize(sparse);
+    REQUIRE_NOTHROW(solver.solve(b, x));
+    CHECK((A * x - b).norm() < 1e-8);
+}

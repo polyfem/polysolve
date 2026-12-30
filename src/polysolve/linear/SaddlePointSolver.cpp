@@ -123,6 +123,9 @@ namespace polysolve::linear
 
     void SaddlePointSolver::factorize(const StiffnessMatrix &Ain)
     {
+        factorized_ = false;
+        if (Ain.rows() != Ain.cols() || !Ain.coeffs().allFinite())
+            throw std::invalid_argument("[SaddlePointSolver] expected a finite square matrix");
         if (precond_num_ <= 0 || precond_num_ > Ain.rows())
             throw std::invalid_argument("[SaddlePointSolver] the first block has " + std::to_string(precond_num_)
                                         + " rows, out of " + std::to_string(Ain.rows()));
@@ -141,6 +144,8 @@ namespace polysolve::linear
         // Wm = spdiags(sqrt(1./diag(A)), 0, length(A), length(A));
         // Wc = spdiags(sqrt(1./diag(C)), 0, length(C), length(C));
         Eigen::VectorXd Wmd = A.diagonal();
+        if ((Wmd.array() <= 0).any())
+            throw std::invalid_argument("[SaddlePointSolver] the first block must have a positive diagonal");
         Eigen::VectorXd Wcd = C.diagonal();
         Wmd = (1. / Wmd.array().sqrt()).eval();
         // Wcd = (1. / Wcd.array().sqrt()).eval();
@@ -156,6 +161,19 @@ namespace polysolve::linear
         Cs = Wc * C * Wc;
 
         Ss = Cs - BsT * Bs;
+        if (!As.coeffs().allFinite() || !Bs.coeffs().allFinite() || !Ss.coeffs().allFinite())
+            throw std::runtime_error("[SaddlePointSolver] non-finite scaled blocks");
+        // A zero column makes this symmetric preconditioner singular. Some
+        // iterative inner solvers cannot recover from its zero diagonal.
+        for (int j = 0; j < Ss.outerSize(); ++j)
+        {
+            bool nonzero = false;
+            for (StiffnessMatrix::InnerIterator it(Ss, j); it; ++it)
+                nonzero = nonzero || it.value() != 0;
+            if (!nonzero)
+                throw std::runtime_error("[SaddlePointSolver] singular approximate Schur block");
+        }
+        factorized_ = true;
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -165,10 +183,15 @@ namespace polysolve::linear
         assert(rhs.cols() == 1);
         result.setZero();
         num_iterations_ = 0;
-        final_res_norm_ = 0;
-        const double rhs_norm = rhs.norm();
+        final_res_norm_ = std::numeric_limits<double>::infinity();
+        if (!factorized_ || rhs.size() != Ain_.rows() || result.size() != Ain_.cols() || !rhs.allFinite())
+            throw std::invalid_argument("[SaddlePointSolver] invalid factorization, RHS or solution dimensions");
+        const double rhs_norm = rhs.stableNorm();
         if (rhs_norm == 0)
+        {
+            final_res_norm_ = 0;
             return;
+        }
         const Eigen::VectorXd Rm = rhs.block(0, 0, precond_num_, 1);
         const Eigen::VectorXd Rc = rhs.block(precond_num_, 0, rhs.size() - precond_num_, 1);
 
@@ -188,6 +211,22 @@ namespace polysolve::linear
         auto symmetric_solver = Solver::create(symmetric_solver_name_, "");
         asymmetric_solver->set_parameters(asymmetric_solver_params_);
         symmetric_solver->set_parameters(symmetric_solver_params_);
+
+        const auto checked_solve = [](Solver &solver, const json &params,
+                                      const Eigen::VectorXd &b, Eigen::VectorXd &x) {
+            if (!b.allFinite())
+                throw std::runtime_error("[SaddlePointSolver] non-finite inner RHS");
+            solver.solve(b, x);
+            json info;
+            solver.get_info(info);
+            const json &settings = params.contains(solver.name()) ? params.at(solver.name()) : params;
+            const double tolerance = settings.value("tolerance", 1e-4);
+            if (!x.allFinite() || (info.contains("solver_error")
+                && (!info["solver_error"].is_number()
+                    || !std::isfinite(info["solver_error"].get<double>())
+                    || info["solver_error"].get<double>() > tolerance)))
+                throw std::runtime_error("[SaddlePointSolver] inner solve failed: " + solver.name());
+        };
 
         if (Ss.rows() > 0) // otherwise there is only the first block
         {
@@ -209,7 +248,7 @@ namespace polysolve::linear
             asymmetric_solver->analyze_pattern(As, As.rows());
             asymmetric_solver->factorize(As);
             assert(currentRms.size() == yu[i].size());
-            asymmetric_solver->solve(currentRms, yu[i]);
+            checked_solve(*asymmetric_solver, asymmetric_solver_params_, currentRms, yu[i]);
 
             // 2
             // Rcst = iters{i}.Rcs - Bs' * iters{i}.yu;
@@ -219,7 +258,7 @@ namespace polysolve::linear
             // iters{i}.yp = bicgstab(Ss, Rcst, eps_cg, 10000);
             assert(Rcst.size() == yp[i].size());
             if (Ss.rows() > 0)
-                symmetric_solver->solve(Rcst, yp[i]);
+                checked_solve(*symmetric_solver, symmetric_solver_params_, Rcst, yp[i]);
 
             // 4
             // Rmst = iters{i}.Rms - Bs*iters{i}.yp;
@@ -229,7 +268,7 @@ namespace polysolve::linear
             //  iters{i}.yu = gmres(As, Rmst, iter_gmrs, eps_gm, outer_iter_gmrs);
             assert(Rmst.size() == yu[i].size());
             yu[i].setZero();
-            asymmetric_solver->solve(Rmst, yu[i]);
+            checked_solve(*asymmetric_solver, asymmetric_solver_params_, Rmst, yu[i]);
 
             // update
             Rmu.emplace_back(As * yu[i]);
@@ -273,7 +312,12 @@ namespace polysolve::linear
             b.bottomRows(i + 1) = bp;
 
             // alpha = A\b;
-            Eigen::VectorXd alpha = A.ldlt().solve(b);
+            if (!A.allFinite() || !b.allFinite())
+                throw std::runtime_error("[SaddlePointSolver] non-finite reduced system");
+            const auto decomposition = A.ldlt();
+            Eigen::VectorXd alpha = decomposition.solve(b);
+            if (decomposition.info() != Eigen::Success || !alpha.allFinite())
+                throw std::runtime_error("[SaddlePointSolver] reduced solve failed");
             // small_solver->analyze_pattern(A, A.rows());
             // small_solver->solve(b, alpha);
 
@@ -284,7 +328,9 @@ namespace polysolve::linear
 
             // TODO stopping condition!
             compute_solution(i + 1, alphau, alphap, yu, yp, Wm, Wc, result);
-            const double residual_norm = (Ain_ * result - rhs).norm();
+            const double residual_norm = (Ain_ * result - rhs).stableNorm();
+            if (!result.allFinite() || !std::isfinite(residual_norm))
+                throw std::runtime_error("[SaddlePointSolver] non-finite outer solution or residual");
             final_res_norm_ = residual_norm / rhs_norm;
             num_iterations_ = i + 1;
 

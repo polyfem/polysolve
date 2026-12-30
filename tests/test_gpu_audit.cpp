@@ -89,4 +89,38 @@ TEST_CASE("gpu-audit-cusolver-resize", "[gpu-audit][gpu][linear][cusolver]")
         CHECK((x - expected).norm() / expected.norm() < tolerance);
     }
 }
+
+TEST_CASE("gpu-audit-cusolver-numerical-status", "[gpu-audit][gpu][linear][cusolver]")
+{
+    using namespace polysolve;
+    const std::string backend = GENERATE("cuSolverDN", "cuSolverDN_float");
+    auto solver = linear::Solver::create(backend, "");
+    json info;
+    solver->get_info(info);
+    CHECK(info["solver_info"] == "NotFactorized");
+    Eigen::VectorXd b = Eigen::VectorXd::Ones(2), x = Eigen::VectorXd::Zero(2);
+    CHECK_THROWS_AS(solver->solve(b, x), std::logic_error);
+
+    Eigen::MatrixXd singular(2, 2);
+    singular << 1, 2, 2, 4;
+    CHECK_THROWS_AS(solver->factorize_dense(singular), std::runtime_error);
+    solver->get_info(info);
+    CHECK(info["solver_info"] == "NumericalIssue");
+    CHECK(info["numerical_info"].get<int>() > 0);
+    CHECK_THROWS_AS(solver->solve(b, x), std::logic_error);
+
+    const Eigen::MatrixXd valid = 2 * Eigen::MatrixXd::Identity(2, 2);
+    REQUIRE_NOTHROW(solver->factorize_dense(valid));
+    REQUIRE_NOTHROW(solver->solve(b, x));
+    CHECK((x - Eigen::VectorXd::Constant(2, 0.5)).norm() < 1e-7);
+    solver->get_info(info);
+    CHECK(info["solver_info"] == "Success");
+    CHECK(info["numerical_info"] == 0);
+
+    Eigen::VectorXd wrong_size = Eigen::VectorXd::Zero(1);
+    CHECK_THROWS_AS(solver->solve(b, wrong_size), std::invalid_argument);
+    REQUIRE_NOTHROW(solver->solve(b, x));
+    CHECK_THROWS_AS(solver->factorize_dense(Eigen::MatrixXd::Zero(2, 3)), std::invalid_argument);
+    CHECK_THROWS_AS(solver->solve(b, x), std::logic_error);
+}
 #endif

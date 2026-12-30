@@ -75,6 +75,9 @@ namespace polysolve::linear
         int *d_info = nullptr;  // error info
 
         int numrows = 0;
+        bool factorized = false;
+        int numerical_info = 0;
+        std::string solver_status = "NotFactorized";
     };
 
 } // namespace polysolve::linear

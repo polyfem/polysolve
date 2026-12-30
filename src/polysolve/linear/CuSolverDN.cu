@@ -23,8 +23,16 @@ namespace polysolve::linear
         {
             if (code != cudaSuccess)
             {
-                throw cudaGetErrorString(code);
+                throw std::runtime_error(std::string("[cuSolverDN] CUDA error: ") + cudaGetErrorString(code));
             }
+        }
+
+        inline void solverErrchk(cusolverStatus_t code)
+        {
+            if (code == CUSOLVER_STATUS_INVALID_VALUE)
+                throw std::invalid_argument("[cuSolverDN] cuSOLVER rejected an argument.");
+            if (code != CUSOLVER_STATUS_SUCCESS)
+                throw std::runtime_error("[cuSolverDN] cuSOLVER error " + std::to_string(static_cast<int>(code)));
         }
 
         struct StreamCompletion
@@ -129,15 +137,27 @@ namespace polysolve::linear
     template <typename T>
     void CuSolverDN<T>::init()
     {
-        cusolverDnCreate(&cuHandle);
-        cusolverDnCreateParams(&cuParams);
-        cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
-        cusolverDnSetStream(cuHandle, stream);
+        try
+        {
+            solverErrchk(cusolverDnCreate(&cuHandle));
+            solverErrchk(cusolverDnCreateParams(&cuParams));
+            gpuErrchk(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+            solverErrchk(cusolverDnSetStream(cuHandle, stream));
+        }
+        catch (...)
+        {
+            if (cuParams) cusolverDnDestroyParams(cuParams);
+            if (cuHandle) cusolverDnDestroy(cuHandle);
+            if (stream) cudaStreamDestroy(stream);
+            throw;
+        }
     }
 
     template <typename T>
     void CuSolverDN<T>::get_info(json &params) const
     {
+        params["solver_info"] = solver_status;
+        params["numerical_info"] = numerical_info;
     }
 
     template <typename T>
@@ -149,8 +169,12 @@ namespace polysolve::linear
     template <typename T>
     void CuSolverDN<T>::factorize_dense(const Eigen::MatrixXd &A)
     {
+        factorized = false;
+        numerical_info = 0;
+        solver_status = "InvalidInput";
         if (A.rows() <= 0 || A.rows() != A.cols() || A.rows() > std::numeric_limits<int>::max())
             throw std::invalid_argument("[cuSolverDN] Expected a nonempty square matrix.");
+        solver_status = "NumericalIssue";
         numrows = static_cast<int>(A.rows());
 
         reserve_device(d_A, matrix_capacity, static_cast<size_t>(A.size()));
@@ -164,29 +188,37 @@ namespace polysolve::linear
         StreamCompletion completion{stream};
         gpuErrchk(cudaMemcpyAsync(d_A, matrix.data(), sizeof(T) * A.size(), cudaMemcpyHostToDevice, stream));
 
-        cusolverDnXgetrf_bufferSize(cuHandle, cuParams, numrows, numrows, cuda_type<T>(), d_A, numrows, cuda_type<T>(), &d_lwork, &h_lwork);
+        solverErrchk(cusolverDnXgetrf_bufferSize(cuHandle, cuParams, numrows, numrows, cuda_type<T>(), d_A, numrows, cuda_type<T>(), &d_lwork, &h_lwork));
         reserve_device(d_work, device_work_capacity, d_lwork);
         h_work.resize(h_lwork);
         // factorize
-        cusolverStatus_t solvererr = cusolverDnXgetrf(cuHandle, cuParams, numrows, numrows, cuda_type<T>(), d_A,
-                                                      numrows, d_Ipiv, cuda_type<T>(), d_work, d_lwork, h_work.data(), h_lwork, d_info);
-
-        if (solvererr == CUSOLVER_STATUS_INVALID_VALUE)
-        {
-            throw std::invalid_argument("CUDA returned invalid value");
-        }
+        solverErrchk(cusolverDnXgetrf(cuHandle, cuParams, numrows, numrows, cuda_type<T>(), d_A,
+                                    numrows, d_Ipiv, cuda_type<T>(), d_work, d_lwork, h_work.data(), h_lwork, d_info));
 
         gpuErrchk(cudaMemcpyAsync(&info, d_info, sizeof(int), cudaMemcpyDeviceToHost, stream));
         gpuErrchk(cudaStreamSynchronize(stream));
+        numerical_info = info;
+        if (info < 0)
+        {
+            solver_status = "InvalidInput";
+            throw std::invalid_argument("[cuSolverDN] Invalid getrf argument " + std::to_string(-info));
+        }
+        if (info > 0)
+            throw std::runtime_error("[cuSolverDN] Singular factorization at pivot " + std::to_string(info));
+        factorized = true;
+        solver_status = "Success";
     }
 
     template <typename T>
     void CuSolverDN<T>::solve(const Ref<const VectorXd> b, Ref<VectorXd> x)
     {
-        if (!d_A || !d_info || numrows <= 0)
-            throw std::logic_error("[cuSolverDN] Factorize a matrix before solve.");
+        if (!factorized)
+            throw std::logic_error("[cuSolverDN] A successful factorization is required before solve.");
         if (b.size() != numrows || x.size() != numrows)
             throw std::invalid_argument("[cuSolverDN] RHS and solution dimensions do not match the matrix.");
+        factorized = false;
+        numerical_info = 0;
+        solver_status = "NumericalIssue";
         // copy b to device
         reserve_device(d_b, rhs_capacity, static_cast<size_t>(b.size()));
         const auto rhs = convert_vec<T>(b);
@@ -196,19 +228,26 @@ namespace polysolve::linear
         gpuErrchk(cudaMemcpyAsync(d_b, rhs.data(), sizeof(T) * b.size(), cudaMemcpyHostToDevice, stream));
 
         // solve
-        cusolverStatus_t solvererr = cusolverDnXgetrs(cuHandle, cuParams, CUBLAS_OP_N, numrows, 1,
-                                                      cuda_type<T>(), d_A, numrows, d_Ipiv,
-                                                      cuda_type<T>(), d_b, numrows, d_info);
-        if (solvererr == CUSOLVER_STATUS_INVALID_VALUE)
-        {
-            throw std::invalid_argument("CUDA returned invalid value");
-        }
+        solverErrchk(cusolverDnXgetrs(cuHandle, cuParams, CUBLAS_OP_N, numrows, 1,
+                                    cuda_type<T>(), d_A, numrows, d_Ipiv,
+                                    cuda_type<T>(), d_b, numrows, d_info));
         gpuErrchk(cudaMemcpyAsync(&info, d_info, sizeof(int), cudaMemcpyDeviceToHost, stream));
+        gpuErrchk(cudaStreamSynchronize(stream));
+        numerical_info = info;
+        if (info != 0)
+        {
+            solver_status = info < 0 ? "InvalidInput" : "NumericalIssue";
+            throw std::runtime_error("[cuSolverDN] getrs failed with numerical info " + std::to_string(info));
+        }
 
         // copy result to x
         gpuErrchk(cudaMemcpyAsync(x_tmp.data(), d_b, sizeof(T) * x.size(), cudaMemcpyDeviceToHost, stream));
         gpuErrchk(cudaStreamSynchronize(stream));
+        if (!x_tmp.allFinite())
+            throw std::runtime_error("[cuSolverDN] Solve returned non-finite values.");
         x = convert_back<T>(x_tmp);
+        factorized = true;
+        solver_status = "Success";
     }
 
     ////////////////////////////////////////////////////////////////////////////////

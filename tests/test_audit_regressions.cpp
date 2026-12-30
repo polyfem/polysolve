@@ -378,3 +378,39 @@ TEST_CASE("audit-final-iterate-at-budget", "[audit][solver]")
     else
         CHECK(solver->status() == Status::ObjectiveCustomStop);
 }
+
+TEST_CASE("audit-dense-factorization-status", "[audit][linear]")
+{
+    auto solver = linear::Solver::create("Eigen::LLT", "");
+    json info;
+    solver->get_info(info);
+    CHECK(info["solver_info"] == "NotFactorized");
+    Matrix A = -Matrix::Identity(1, 1);
+    CHECK_THROWS_AS(solver->factorize_dense(A), std::runtime_error);
+    solver->get_info(info);
+    CHECK(info["solver_info"] == "NumericalIssue");
+    Vector x = Vector::Zero(1), b = Vector::Ones(1);
+    CHECK_THROWS_AS(solver->solve(b, x), std::runtime_error);
+
+    A(0, 0) = 2;
+    REQUIRE_NOTHROW(solver->factorize_dense(A));
+    REQUIRE_NOTHROW(solver->solve(b, x));
+    CHECK(x(0) == Approx(0.5));
+    solver->get_info(info);
+    CHECK(info["solver_info"] == "Success");
+
+    // An indefinite matrix is a valid LDLT input; only reject reported breakdowns.
+    solver = linear::Solver::create("Eigen::LDLT", "");
+    A(0, 0) = -1;
+    REQUIRE_NOTHROW(solver->factorize_dense(A));
+    REQUIRE_NOTHROW(solver->solve(b, x));
+    CHECK(x(0) == Approx(-1));
+
+    solver = linear::Solver::create("Eigen::FullPivLU", "");
+    REQUIRE_NOTHROW(solver->factorize_dense(A));
+    REQUIRE_NOTHROW(solver->solve(b, x));
+    CHECK(x(0) == Approx(-1));
+    solver->get_info(info);
+    // Eigen 5 exposes info() here; older Eigen versions do not.
+    CHECK((info["solver_info"] == "Success" || info["solver_info"] == "NotAvailable"));
+}

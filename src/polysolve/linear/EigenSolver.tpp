@@ -3,6 +3,8 @@
 ////////////////////////////////////////////////////////////////////////////////
 #include "EigenSolver.hpp"
 #include <iostream>
+#include <type_traits>
+#include <utility>
 ////////////////////////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -10,6 +12,27 @@
 ////////////////////////////////////////////////////////////////////////////////
 namespace polysolve::linear
 {
+    namespace detail
+    {
+        template <typename T, typename = void>
+        struct has_computation_info : std::false_type {};
+
+        template <typename T>
+        struct has_computation_info<T, std::void_t<decltype(std::declval<const T &>().info())>> : std::true_type {};
+
+        inline const char *computation_info(Eigen::ComputationInfo info)
+        {
+            switch (info)
+            {
+            case Eigen::Success: return "Success";
+            case Eigen::NumericalIssue: return "NumericalIssue";
+            case Eigen::NoConvergence: return "NoConvergence";
+            case Eigen::InvalidInput: return "InvalidInput";
+            default: return "Unknown";
+            }
+        }
+    }
+
     // Get info on the last solve step
     template <typename SparseSolver>
     void EigenDirect<SparseSolver>::get_info(json &params) const
@@ -122,7 +145,12 @@ namespace polysolve::linear
     template <typename DenseSolver>
     void EigenDenseSolver<DenseSolver>::get_info(json &params) const
     {
-        params["solver_info"] = "Success";
+        if (!m_computed)
+            params["solver_info"] = "NotFactorized";
+        else if constexpr (detail::has_computation_info<DenseSolver>::value)
+            params["solver_info"] = detail::computation_info(m_Solver.info());
+        else
+            params["solver_info"] = "NotAvailable";
     }
 
     template <typename DenseSolver>
@@ -135,7 +163,14 @@ namespace polysolve::linear
     template <typename DenseSolver>
     void EigenDenseSolver<DenseSolver>::factorize_dense(const Eigen::MatrixXd &A)
     {
+        m_computed = false;
         m_Solver.compute(A);
+        m_computed = true;
+        if constexpr (detail::has_computation_info<DenseSolver>::value)
+        {
+            if (m_Solver.info() != Eigen::Success)
+                throw std::runtime_error(std::string("[EigenDenseSolver] ") + detail::computation_info(m_Solver.info()));
+        }
     }
 
     // Solve the linear system
@@ -143,6 +178,15 @@ namespace polysolve::linear
     void EigenDenseSolver<DenseSolver>::solve(
         const Ref<const VectorXd> b, Ref<VectorXd> x)
     {
+        if (!m_computed)
+            throw std::runtime_error("[EigenDenseSolver] Matrix has not been factorized.");
+        if constexpr (detail::has_computation_info<DenseSolver>::value)
+        {
+            if (m_Solver.info() != Eigen::Success)
+                throw std::runtime_error("[EigenDenseSolver] Cannot solve with a failed factorization.");
+        }
         x = m_Solver.solve(b);
+        if (!x.allFinite())
+            throw std::runtime_error("[EigenDenseSolver] Solve returned non-finite values.");
     }
 } // namespace polysolve::linear

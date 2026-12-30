@@ -96,6 +96,7 @@ namespace polysolve::linear
 
         // Name of the solver
         std::string m_Name;
+        bool m_computed = false;
 
     public:
         // Name of the solver type (for debugging purposes)

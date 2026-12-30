@@ -8,6 +8,7 @@ set(test_sources
 	test_nonlinear_solver.cpp
 	test_json.cpp
 	test_audit_regressions.cpp
+	test_reaudit_json.cpp
 )
 if(POLYSOLVE_WITH_CUDA)
 	list(APPEND test_sources test_gpu_audit.cpp test_gpu_review.cpp)

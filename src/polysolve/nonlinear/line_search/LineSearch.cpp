@@ -29,12 +29,19 @@ namespace polysolve::nonlinear::line_search
         {
             Problem &problem;
             const Problem::TVector &initial_x, &trial_x;
+            const Problem::TVector &solution; // last point given to solution_changed
             bool begun = false, accepted = false;
 
             void finish()
             {
                 std::exception_ptr error;
-                try { problem.solution_changed(accepted ? trial_x : initial_x); }
+                const Problem::TVector &final_x = accepted ? trial_x : initial_x;
+                try
+                {
+                    // It can be as expensive as a PDE solve: skip it if the problem is already there.
+                    if (solution.size() != final_x.size() || solution != final_x)
+                        problem.solution_changed(final_x);
+                }
                 catch (...) { error = std::current_exception(); }
                 try { if (begun) problem.line_search_end(); }
                 catch (...) { if (!error) error = std::current_exception(); }
@@ -111,7 +118,9 @@ namespace polysolve::nonlinear::line_search
         const TVector &delta_x,
         Problem &objFunc)
     {
-        LineSearchState state{objFunc, x, m_trial_x};
+        m_solution = x; // the caller has already told the problem about x
+        m_validated_step = -1;
+        LineSearchState state{objFunc, x, m_trial_x, m_solution};
         // ----------------
         // Begin linesearch
         // ----------------
@@ -195,10 +204,14 @@ namespace polysolve::nonlinear::line_search
         }
 
         m_trial_x = x + step_size * delta_x;
-        const bool valid_endpoint = std::isfinite(step_size) && objFunc.is_step_valid(x, m_trial_x);
+        const bool valid_endpoint = std::isfinite(step_size)
+                                    && (step_size == m_validated_step || objFunc.is_step_valid(x, m_trial_x));
         const double cur_energy = valid_endpoint ? objFunc(m_trial_x) : NaN;
         if (!valid_endpoint || !std::isfinite(cur_energy))
         {
+            m_logger.log(is_final_strategy ? spdlog::level::warn : spdlog::level::debug,
+                         "Line search failed because its endpoint is {} (f(x)={:g} α_CCD={:g} α={:g} iter={:d})",
+                         valid_endpoint ? "not finite" : "invalid", initial_energy, starting_step_size, step_size, cur_iter);
             return NaN;
         }
 

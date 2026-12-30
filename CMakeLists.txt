@@ -12,9 +12,8 @@ if(POLYSOLVE_TOPLEVEL_PROJECT)
     cmake_minimum_required(VERSION ${REQUIRED_CMAKE_VERSION})
     SET(CMAKE_POLICY_VERSION_MINIMUM ${REQUIRED_CMAKE_VERSION})
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0.0")
-        message(WARNING "CMake version ${CMAKE_VERSION} >= 4.0.0, setting CMAKE_POLICY_VERSION_MINIMUM to ${REQUIRED_CMAKE_VERSION} and disabling AMGCL.")
+        message(WARNING "CMake version ${CMAKE_VERSION} >= 4.0.0, setting CMAKE_POLICY_VERSION_MINIMUM to ${REQUIRED_CMAKE_VERSION}.")
         SET(CMAKE_POLICY_VERSION_MINIMUM ${REQUIRED_CMAKE_VERSION})
-        set(POLYSOLVE_WITH_AMGCL OFF CACHE BOOL "Use AMGCL for solving linear systems")
     endif()
 else()
     # Don't use cmake_minimum_required here to avoid implicitly overriding parent policies
@@ -62,7 +61,7 @@ set(CMAKE_POLICY_DEFAULT_CMP0135 NEW) # Set the timestamps of all extracted cont
 
 project(PolySolve
         DESCRIPTION "Easy-to-use wrapper for linear solver"
-        LANGUAGES CXX)
+        LANGUAGES C CXX) # C: for the checks in FindSuperLU
 
 if(CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "arm64" AND APPLE)
     set(POLYSOLVE_NOT_ON_APPLE_SILICON OFF)
@@ -298,7 +297,7 @@ if(POLYSOLVE_WITH_MPI AND NOT POLYSOLVE_LARGE_INDEX)
 endif()
 
 # Graph partition library Kaminpar does not support windows.
-if(POLYSOLVE_WITH_CUDA AND NOT WIN32 AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
+if(POLYSOLVE_WITH_CUDA AND NOT WIN32 AND NOT POLYSOLVE_LARGE_INDEX AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
   target_compile_definitions(polysolve PUBLIC POLYSOLVE_WITH_MAS)
   target_compile_definitions(polysolve_linear PUBLIC POLYSOLVE_WITH_MAS)
 endif()
@@ -418,7 +417,7 @@ if(POLYSOLVE_WITH_UMFPACK)
 endif()
 
 # SuperLU solver
-if(POLYSOLVE_WITH_SUPERLU)
+if(POLYSOLVE_WITH_SUPERLU AND NOT POLYSOLVE_LARGE_INDEX) # SuperLU has 32-bit indices
     include(superlu)
     if(TARGET SuperLU::SuperLU)
         target_link_libraries(polysolve_linear PRIVATE SuperLU::SuperLU)
@@ -494,7 +493,7 @@ endif()
 
 # KaMinPar
 # KaMinPar requires onetbb
-if(POLYSOLVE_WITH_CUDA AND NOT WIN32 AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
+if(POLYSOLVE_WITH_CUDA AND NOT WIN32 AND NOT POLYSOLVE_LARGE_INDEX AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
   include(kaminpar)
   target_link_libraries(polysolve_linear PRIVATE KaMinPar::KaMinPar)
 endif()

@@ -19,6 +19,13 @@ namespace polysolve::linear
         // Name of the solver
         std::string m_Name;
 
+        // Compressed copy of the input matrix, made only when the backend needs one.
+        StiffnessMatrix m_A;
+
+        // Returns A, or m_A when A is not compressed (Accelerate and SparseQR read the
+        // raw arrays) or when the solver keeps pointers to the matrix until solve (UMFPACK).
+        const StiffnessMatrix &input_matrix(const StiffnessMatrix &A);
+
     public:
         // Name of the solver type (for debugging purposes)
         virtual std::string name() const override { return m_Name; }

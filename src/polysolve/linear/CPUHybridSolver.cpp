@@ -242,6 +242,19 @@ namespace polysolve::linear
 
     void CPUHybridSolver::factorize(const StiffnessMatrix &Ain)
     {
+        // The arrays are shared with the workers as they are, so they must be contiguous.
+        if (myid == 0 && !Ain.isCompressed())
+        {
+            StiffnessMatrix compressed = Ain;
+            compressed.makeCompressed();
+            factorize(compressed);
+            return;
+        }
+        if (myid == 0 && Ain.rows() == 0)
+        {
+            return; // nothing to factorize; solve() returns as well
+        }
+
         if (myid == 0)
         {
             send_command(CMD_FACTORIZE);
@@ -313,7 +326,7 @@ namespace polysolve::linear
         // Rank 0 decides so that every rank takes the same branch.
         int reuse = 0;
         if (myid == 0)
-            reuse = reuse_factorization > 0 && !reuse_stale_ && reuse_count_ < reuse_factorization && factorized_rows_ == rows;
+            reuse = reuse_factorization > 0 && !bad_indices_sets.empty() && !reuse_stale_ && reuse_count_ < reuse_factorization && factorized_rows_ == rows;
         MPI_Bcast(&reuse, 1, MPI_INT, 0, MPI_COMM_WORLD);
 
         if (reuse)
@@ -481,6 +494,11 @@ namespace polysolve::linear
 
     void CPUHybridSolver::solve(const Eigen::Ref<const VectorXd> rhs, Eigen::Ref<VectorXd> result)
     {
+        if (myid == 0 && rhs.size() == 0)
+        {
+            return;
+        }
+
         if (myid == 0)
         {
             send_command(CMD_SOLVE);
@@ -701,7 +719,7 @@ namespace polysolve::linear
 
             double alpha = gamma / sdotp;
 
-            if (alpha <= 0.0)
+            if (!(alpha > 0.0)) // also stops on NaN
             {
                 SPDLOG_TRACE("[{}] [err_negative_alpha] [0.000000]", name());
                 break;
@@ -917,7 +935,7 @@ namespace polysolve::linear
         auto phase_begin = clock::now();
 
         MPI_Win row_norm_win;
-        int local_alloc_size = (myid == 0) ? (sparse_A.rows() * sizeof(double)) : 0;
+        const MPI_Aint local_alloc_size = (myid == 0) ? MPI_Aint(sparse_A.rows()) * MPI_Aint(sizeof(double)) : 0;
         void *row_norm_ptr;
 
         MPI_Win_allocate_shared(local_alloc_size, 1, MPI_INFO_NULL, MPI_COMM_WORLD, &row_norm_ptr, &row_norm_win);
@@ -1114,11 +1132,10 @@ namespace polysolve::linear
     {
         starts.clear();
         ends.clear();
-        int local_size = rows / num_procs;
         for (int i = 0; i < num_procs; ++i)
         {
-            starts.push_back(i == 0 ? 0 : local_size * i + i);
-            ends.push_back(i == (num_procs - 1) ? rows - 1 : starts.back() + local_size);
+            starts.push_back(static_cast<int>(static_cast<long long>(rows) * i / num_procs));
+            ends.push_back(static_cast<int>(static_cast<long long>(rows) * (i + 1) / num_procs) - 1);
         }
     }
 
@@ -1216,7 +1233,7 @@ namespace polysolve::linear
 
     void CPUHybridSolver::create_shared_vec(MPI_Win &win, void *&base_ptr, int size)
     {
-        int local_alloc_size = myid == 0 ? size * sizeof(double) : 0;
+        const MPI_Aint local_alloc_size = myid == 0 ? MPI_Aint(size) * MPI_Aint(sizeof(double)) : 0;
         MPI_Win_allocate_shared(local_alloc_size, 1, MPI_INFO_NULL, MPI_COMM_WORLD, &base_ptr, &win);
         if (myid != 0)
         {

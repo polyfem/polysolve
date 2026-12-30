@@ -674,7 +674,7 @@
         "pointer": "/line_search/Armijo/c",
         "default": 1e-4,
         "type": "float",
-        "min_value": 0,
+        "min": 0,
         "doc": "Sufficient-decrease coefficient c in f(x + alpha d) <= f(x) + c alpha grad(f)^T d."
     },
     {
@@ -690,7 +690,7 @@
         "pointer": "/line_search/RobustArmijo/delta_relative_tolerance",
         "default": 0.1,
         "type": "float",
-        "min_value": 0,
+        "min": 0,
         "doc": "Relative tolerance on E to switch to approximate."
     },
     {
@@ -730,7 +730,7 @@
         "default": 1e-8,
         "type": "float",
         "min": 0,
-        "doc": "Maximum allowed box and general inequality violation when declaring convergence. MMA gradient criteria measure a KKT residual including projected Lagrangian stationarity, primal feasibility, dual feasibility and complementarity."
+        "doc": "Maximum allowed box and general inequality violation when declaring convergence. MMA gradient criteria measure the projected gradient of the Lagrangian, and the complementarity violation where it exceeds both this tolerance and the accuracy of the dual solver."
     },
     {
         "pointer": "/box_constraints/max_change",

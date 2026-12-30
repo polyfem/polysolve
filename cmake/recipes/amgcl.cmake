@@ -60,7 +60,7 @@ function(amgcl_import_target)
     CPMAddPackage(
         NAME amgcl
         GITHUB_REPOSITORY ddemidov/amgcl
-        GIT_TAG 1.4.3
+        GIT_TAG 1.4.6 # the first ones fail to configure with CMake 4
     )
 
     target_link_libraries(amgcl INTERFACE Boost::boost)

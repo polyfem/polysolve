@@ -216,7 +216,6 @@ namespace polysolve::linear
             throw std::logic_error("[cuSolverDN] A successful factorization is required before solve.");
         if (b.size() != numrows || x.size() != numrows)
             throw std::invalid_argument("[cuSolverDN] RHS and solution dimensions do not match the matrix.");
-        factorized = false;
         numerical_info = 0;
         solver_status = "NumericalIssue";
         // copy b to device
@@ -246,7 +245,6 @@ namespace polysolve::linear
         if (!x_tmp.allFinite())
             throw std::runtime_error("[cuSolverDN] Solve returned non-finite values.");
         x = convert_back<T>(x_tmp);
-        factorized = true;
         solver_status = "Success";
     }
 

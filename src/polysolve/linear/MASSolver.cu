@@ -42,8 +42,9 @@ namespace polysolve::linear
         }
 
         /// Device scalar division num / denom. Small nonzero inner products
-        /// remain valid at small RHS scales. Only 0/0 is a zero update after
-        /// exact convergence; other zero divisors signal numerical breakdown.
+        /// remain valid at small RHS scales. A zero denominator gives a zero
+        /// update: it appears by round-off after convergence, and stopping is
+        /// decided on the true residual, so it cannot hide a breakdown.
         void scalar_division(
             ctd::span<const double> num,
             ctd::span<const double> denom,
@@ -51,8 +52,7 @@ namespace polysolve::linear
             CudaRuntime rt)
         {
             auto op = [num, denom, out] __device__(int) {
-                out[0] = denom[0] != 0 ? num[0] / denom[0]
-                                      : (num[0] == 0 ? 0.0 : ctd::numeric_limits<double>::quiet_NaN());
+                out[0] = denom[0] != 0 ? num[0] / denom[0] : 0.0;
             };
             cub::DeviceFor::Bulk(1, op, rt.stream.get());
         }
@@ -296,6 +296,19 @@ namespace polysolve::linear
 
         void factorize(const StiffnessMatrix &A)
         {
+            // A failed factorization must not leave the previous one (or a mix of both) usable.
+            dim_ = 0;
+
+            // Checked here because a reused partition skips the checks of BSRAdjacency.
+            if (block_dim_ < 1 || block_dim_ > 3)
+            {
+                throw std::runtime_error("[MAS] MAS only supports block size 1, 2, or 3.");
+            }
+            if (A.rows() <= 0 || A.rows() != A.cols() || A.nonZeros() == 0)
+            {
+                throw std::runtime_error("[MAS] Factorization failed due to invalid A");
+            }
+
             CudaRuntime rt{*default_stream_, default_mem_pool_->as_ref()};
             auto total_begin = clock::now();
             int block_n = div_round_up(A.rows(), block_dim_);
@@ -335,7 +348,6 @@ namespace polysolve::linear
             SPDLOG_TRACE("[MAS] [factorize_permuted_bsr] [{:.6f}]", elapsed_seconds(phase_begin));
 
             BSRView view = A_.view();
-            dim_ = A.rows();
             permuted_dim_ = view.block_dim * view.dim;
 
             // Initialize MAS.
@@ -376,6 +388,8 @@ namespace polysolve::linear
             rt.stream.sync();
             SPDLOG_TRACE("[MAS] [factorize_cusparse] [{:.6f}]", elapsed_seconds(phase_begin));
             SPDLOG_TRACE("[MAS] [factorize_total] [{:.6f}]", elapsed_seconds(total_begin));
+
+            dim_ = A.rows();
         }
 
         void solve(const Eigen::Ref<const Eigen::VectorXd> b, Eigen::Ref<Eigen::VectorXd> x)
@@ -409,7 +423,8 @@ namespace polysolve::linear
                 rt.stream, ctd::span<double>(r_->data() + dim_, permuted_dim_ - dim_), 0);
             permute_vector(*r_, *x_, *d_inv_permutation_, A_.view().block_dim, rt);
 
-            pcg_solve(rt);
+            // For b = 0 the relative tolerance is 0, but the zero guess is the solution.
+            pcg_solve(rt, x.allFinite() && (b.array() != 0).any());
 
             permute_vector(*x_, *r_, *d_permutation_, A_.view().block_dim, rt);
 
@@ -478,8 +493,22 @@ namespace polysolve::linear
         }
 
         /// https://www.cs.cmu.edu/~quake-papers/painless-conjugate-gradient.pdf
-        void pcg_solve(CudaRuntime rt)
+        void pcg_solve(CudaRuntime rt, bool use_initial_guess)
         {
+            if (!use_initial_guess)
+                cu::fill_bytes(rt.stream, *x_, 0);
+
+            // The relative tolerance is with respect to the right-hand side, not to the residual
+            // of the initial guess, which can be arbitrarily larger (or smaller).
+            if (use_preconditioned_residual_norm_)
+            {
+                apply_preconditioner(*b_, *z_, rt);
+                inner_product(*b_, *z_, *scalar_rr_, rt);
+            }
+            else
+                inner_product(*b_, *b_, *scalar_rr_, rt);
+            const double reference_squared_norm = device2host(scalar_rr_->data(), rt);
+
             // Compute initial residual r = b-Ax.
             spmv(*x_, *r_, rt);
             axpby(1.0, nullptr, -1.0, nullptr, *b_, *r_, rt);
@@ -519,7 +548,7 @@ namespace polysolve::linear
                     status_ = MASSolverStatus::ReachAbsoluteTolerance;
                     return true;
                 }
-                if (squared_norm <= rel_tol_ * rel_tol_ * initial_squared_norm)
+                if (squared_norm <= rel_tol_ * rel_tol_ * reference_squared_norm)
                 {
                     status_ = MASSolverStatus::ReachRelativeTolerance;
                     return true;

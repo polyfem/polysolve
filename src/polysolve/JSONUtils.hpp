@@ -2,6 +2,8 @@
 
 #include "Types.hpp"
 
+#include <stdexcept>
+
 
 namespace nlohmann
 {
@@ -63,6 +65,8 @@ namespace nlohmann
 					for (int r = 0; r < matrix.rows(); r++)
 					{
 						const auto& jrow = j.at(r);
+						if (jrow.size() != matrix.cols())
+							throw std::invalid_argument("The rows of a JSON matrix must have the same length");
 						for (int c = 0; c < matrix.cols(); c++)
 						{
 							matrix(r, c) = jrow.at(c).get<Scalar>();

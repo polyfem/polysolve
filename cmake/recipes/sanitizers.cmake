@@ -1,15 +1,25 @@
-# Sanitizers MIT (optional)
+# Sanitizers, enabled with POLYSOLVE_SANITIZE_{ADDRESS,MEMORY,THREAD,UNDEFINED}
 
-message(STATUS "Third-party: creating 'Sanitizers'")
+if(COMMAND add_sanitizers)
+    return()
+endif()
 
-include(CPM)
-CPMAddPackage(
-    NAME sanitizers-cmake
-    GITHUB_REPOSITORY arsenm/sanitizers-cmake
-    GIT_TAG 6947cff3a9c9305eb9c16135dd81da3feb4bf87f
-    DOWNLOAD_ONLY ON
-)
-
-list(APPEND CMAKE_MODULE_PATH ${sanitizers-cmake_SOURCE_DIR}/cmake)
-
-find_package(Sanitizers)
+function(add_sanitizers)
+    foreach(target IN LISTS ARGN)
+        foreach(kind IN ITEMS address memory thread undefined)
+            string(TOUPPER "POLYSOLVE_SANITIZE_${kind}" option)
+            if(NOT ${option})
+                continue()
+            endif()
+            if(MSVC)
+                if(NOT kind STREQUAL "address")
+                    message(FATAL_ERROR "${option} is not supported by MSVC")
+                endif()
+                target_compile_options(${target} PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:/fsanitize=address>)
+            else()
+                target_compile_options(${target} PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=${kind};-fno-omit-frame-pointer>)
+                target_link_options(${target} PUBLIC -fsanitize=${kind})
+            endif()
+        endforeach()
+    endforeach()
+endfunction()

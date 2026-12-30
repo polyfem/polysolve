@@ -217,11 +217,14 @@ jobs:
 
       - name: Hybrid solver scales across rank counts
         run: |
+          set -o pipefail # or tee hides a crash
           for n in 1 2 4; do
             NANOMPI_NUM_RANKS=$n ./build/tests/bench_spmd 32 CPUHybrid | tee -a bench.txt
             NANOMPI_NUM_RANKS=$n ./build/tests/bench_spmd 32 Hypre | tee -a bench.txt
           done
-          # every run must have converged
+          # every run must have printed a residual (not nan), and converged
           awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^relres=/) {
-                   split($i, kv, "="); if (kv[2] + 0 > 1e-8) {
-                     print "residual too large: " $0 > "/dev/stderr"; exit 1 } } }' bench.txt
+                   split($i, kv, "="); ++count; if (kv[2] !~ /^[0-9]/ || kv[2] + 0 > 1e-8) {
+                     print "residual too large: " $0 > "/dev/stderr"; bad = 1 } } }
+               END { if (count != 6) { print "expected 6 results, got " count + 0 > "/dev/stderr"; bad = 1 }
+                     exit bad }' bench.txt

@@ -49,6 +49,8 @@ namespace polysolve::nonlinear
             const double ys = y.dot(s);
             if (std::isfinite(ys) && ys > 1e-10 * s.norm() * y.norm())
                 m_bfgs.add_correction(s, y);
+            else if (s.squaredNorm() > 0)
+                m_bfgs.reset(x.size(), m_history_size); // nonconvex region: do not keep stepping with a stale scaling
 
             // Recursive formula to compute d = -H * g
             m_bfgs.apply_Hv(grad, -Scalar(1), direction);

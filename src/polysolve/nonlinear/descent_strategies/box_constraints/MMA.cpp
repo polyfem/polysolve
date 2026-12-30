@@ -15,41 +15,64 @@ namespace polysolve::nonlinear
     {
         Superclass::reset(ndof);
         mma.reset();
+        constraints_x_.resize(0);
+    }
+
+    void MMA::evaluate_constraints(const TVector &x) const
+    {
+        // The stopping criteria and the subproblem use the same values: with PDE constraints,
+        // each evaluation can cost a forward and an adjoint solve.
+        if (constraints_x_.size() == x.size() && constraints_x_ == x && constraint_values_.size() == constraints_.size())
+            return;
+        constraints_x_.resize(0); // in case of exceptions
+        constraint_values_.resize(constraints_.size());
+        constraint_gradients_.resize(x.size(), constraints_.size());
+        TVector gradient(x.size());
+        for (int i = 0; i < constraints_.size(); ++i)
+        {
+            constraints_[i]->solution_changed(x);
+            constraint_values_(i) = constraints_[i]->value(x);
+            constraints_[i]->gradient(x, gradient);
+            constraint_gradients_.col(i) = gradient;
+        }
+        constraints_x_ = x;
     }
 
     double MMA::constraint_violation(const TVector &x) const
     {
-        double violation = 0;
-        for (const auto &constraint : constraints_)
-        {
-            constraint->solution_changed(x);
-            const double value = constraint->value(x);
-            if (!std::isfinite(value))
-                return std::numeric_limits<double>::infinity();
-            violation = std::max(violation, value);
-        }
-        return violation;
+        evaluate_constraints(x);
+        if (!constraint_values_.allFinite())
+            return std::numeric_limits<double>::infinity();
+        return constraint_values_.size() == 0 ? 0 : std::max(0.0, constraint_values_.maxCoeff());
     }
 
-    double MMA::kkt_residual(const TVector &x, const TVector &grad,
-                             const TVector &lower_bound, const TVector &upper_bound) const
+    double MMA::complementarity_violation(const TVector &x) const
     {
-        TVector lagrangian_grad = grad, constraint_grad;
-        double residual = 0;
-        for (int i = 0; i < constraints_.size(); ++i)
+        if (!mma || constraints_.empty())
+            return 0;
+        evaluate_constraints(x);
+        return multipliers().cwiseProduct(constraint_values_).lpNorm<Eigen::Infinity>();
+    }
+
+    double MMA::complementarity_accuracy() const { return mma ? mma->complementarity_accuracy() : 0; }
+
+    Eigen::Map<const Eigen::VectorXd> MMA::multipliers() const
+    {
+        return {mma->multipliers().data(), Eigen::Index(mma->multipliers().size())};
+    }
+
+    double MMA::lagrangian_stationarity(const TVector &x, const TVector &grad,
+                                        const TVector &lower_bound, const TVector &upper_bound) const
+    {
+        TVector lagrangian_grad = grad;
+        if (mma && !constraints_.empty())
         {
-            constraints_[i]->solution_changed(x);
-            const double value = constraints_[i]->value(x);
-            constraints_[i]->gradient(x, constraint_grad);
-            const double multiplier = mma ? mma->multipliers()[i] : 0;
-            if (!std::isfinite(value) || !std::isfinite(multiplier) || !constraint_grad.allFinite())
-                return std::numeric_limits<double>::infinity();
-            lagrangian_grad += multiplier * constraint_grad;
-            residual = std::max({residual, value, -multiplier, std::abs(multiplier * value)});
+            evaluate_constraints(x);
+            lagrangian_grad += constraint_gradients_ * multipliers();
         }
         // Projection encodes the box-bound normal cone in Lagrangian stationarity.
-        const double stationarity = ((x - lagrangian_grad).cwiseMax(lower_bound).cwiseMin(upper_bound) - x).norm();
-        return std::max(residual, stationarity);
+        // A NaN in any of the gradients propagates to the norm, and stops the solver.
+        return ((x - lagrangian_grad).cwiseMax<Eigen::PropagateNaN>(lower_bound).cwiseMin<Eigen::PropagateNaN>(upper_bound) - x).norm();
     }
 
     bool MMA::compute_boxed_update_direction(
@@ -65,17 +88,9 @@ namespace polysolve::nonlinear
         if (!mma)
             mma = std::make_shared<MMAAux>(x.size(), m);
 
-        Eigen::VectorXd g, gradv, dg;
-        g.setZero(m);
-        gradv.setZero(x.size());
-        dg.setZero(m * x.size());
-        for (int i = 0; i < m; i++)
-        {
-            constraints_[i]->solution_changed(x);
-            g(i) = constraints_[i]->value(x);
-            constraints_[i]->gradient(x, gradv);
-            dg(Eigen::seqN(i, gradv.size(), m)) = gradv;
-        }
+        evaluate_constraints(x);
+        const Eigen::VectorXd &g = constraint_values_;
+        const Eigen::MatrixXd dg = constraint_gradients_.transpose(); // variable-major: dg(constraint, variable)
         std::stringstream ss;
         ss << g.transpose();
         m_logger.trace("Constraint values are {}", ss.str());

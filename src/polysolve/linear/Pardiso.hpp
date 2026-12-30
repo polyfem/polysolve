@@ -31,6 +31,7 @@ namespace polysolve::linear
         void setType(int _mtype);
         void init();
         void freeNumericalFactorizationMemory();
+        void release();
 
     public:
         //////////////////////

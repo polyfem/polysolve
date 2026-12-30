@@ -108,6 +108,17 @@ namespace polysolve::nonlinear::line_search
         /// little else).
         TVector m_trial_x;
 
+        /// @brief Call objFunc.solution_changed(x), remembering x so that it is not repeated.
+        void change_solution(Problem &objFunc, const TVector &x)
+        {
+            m_solution.resize(0); // unknown if solution_changed throws
+            objFunc.solution_changed(x);
+            m_solution = x;
+        }
+
+        TVector m_solution;             ///< Last point the problem was told about (empty if unknown)
+        double m_validated_step = -1;   ///< Step size compute_descent_step_size found valid and finite
+
     private:
         /// @brief Compute step size that avoids nan/infinite energy
         /// @param x Current input (n x 1)

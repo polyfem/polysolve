@@ -90,17 +90,9 @@ namespace polysolve::linear
     {
         if (params.contains("AMGCL"))
         {
-            if (block_size_ == 2)
-            {
-                block2_solver_.set_parameters(params);
-                return;
-            }
-            else if (block_size_ == 3)
-            {
-                block3_solver_.set_parameters(params);
-                return;
-            }
-
+            // All of them, as set_tolerance does: set_block_size may still change which one is used.
+            block2_solver_.set_parameters(params);
+            block3_solver_.set_parameters(params);
             detail::merge_amgcl_parameters(params, params_);
         }
     }

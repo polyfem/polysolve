@@ -3,12 +3,14 @@
 #include <mpi.h>
 #include <nanompi.h>
 
+#include <algorithm>
 #include <cassert>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <mutex>
+#include <shared_mutex>
 #include <stdexcept>
 #include <thread>
 
@@ -41,7 +43,18 @@ namespace polysolve::linear::mpi_utils
             return *t;
         }
 
+        // hypre's coarse solver creates one MPI op per rank, and nano-mpi (v0.1.1) aborts the
+        // process when its 96 slots for them are taken: one rank per core is too many there.
+        constexpr int max_ranks = 96;
+
         thread_local bool on_worker = false;
+
+        // Exclusive while a team starts or stops, shared while run_alone() uses MPI.
+        std::shared_mutex &universe()
+        {
+            static std::shared_mutex *m = new std::shared_mutex;
+            return *m;
+        }
 
         // Body of ranks 1..n-1: take tasks until told to exit.
         int worker_main(void *)
@@ -110,8 +123,8 @@ namespace polysolve::linear::mpi_utils
             return true;
         }
 
-        const int n = nanompi_default_ranks();
-        t.size = n < 1 ? 1 : n;
+        std::unique_lock<std::shared_mutex> no_mpi_users(universe());
+        t.size = std::min(std::max(nanompi_default_ranks(), 1), max_ranks);
         t.task = nullptr;
         t.generation = 0;
         t.taken = 0;
@@ -138,6 +151,7 @@ namespace polysolve::linear::mpi_utils
         post(t, lock, nullptr);
         // Joined with the lock held, so that no other thread can start a team
         // while this one's ranks still exist.
+        std::unique_lock<std::shared_mutex> no_mpi_users(universe());
         nanompi_team_join(t.ranks);
         t.ranks = nullptr;
         t.driver = std::thread::id();
@@ -168,8 +182,24 @@ namespace polysolve::linear::mpi_utils
             fn();
             MPI_Barrier(MPI_COMM_WORLD);
         });
-        fn();
+        // As on the workers: they are waiting inside MPI calls for this rank, so
+        // unwinding from here would leave them there and hang the next dispatch.
+        try
+        {
+            fn();
+        }
+        catch (const std::exception &e)
+        {
+            std::fprintf(stderr, "polysolve: rank 0 failed: %s\n", e.what());
+            std::abort();
+        }
         MPI_Barrier(MPI_COMM_WORLD);
+    }
+
+    void RankTeam::run_alone(const std::function<void()> &fn)
+    {
+        std::shared_lock<std::shared_mutex> lock(universe());
+        fn();
     }
 
     bool RankTeam::is_worker()

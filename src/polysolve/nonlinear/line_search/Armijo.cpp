@@ -17,7 +17,8 @@ namespace polysolve::nonlinear::line_search
     {
         // Momentum strategies can legitimately supply a direction that is not
         // a descent direction. Reject it so the outer solver can fall back.
-        if (!(delta_x.dot(old_grad) <= 0))
+        // The "gradient" of a residual problem says nothing about descent.
+        if (!objFunc.is_residual() && !(delta_x.dot(old_grad) <= 0))
             return std::numeric_limits<double>::quiet_NaN();
         return Superclass::compute_descent_step_size(x, delta_x, objFunc, use_grad_norm,
                                                      old_energy, old_grad, starting_step_size);
@@ -27,8 +28,7 @@ namespace polysolve::nonlinear::line_search
         const TVector &delta_x,
         const TVector &old_grad)
     {
-        armijo_criteria = c * delta_x.dot(old_grad);
-        assert(armijo_criteria <= 0);
+        armijo_criteria = std::min(0.0, c * delta_x.dot(old_grad)); // positive only for residual problems
     }
 
     bool Armijo::criteria(

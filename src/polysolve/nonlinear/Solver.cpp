@@ -290,7 +290,13 @@ namespace polysolve::nonlinear
         // Both are set in the first iteration, before anything reads them.
         double initial_grad_norm = NaN;
         double initial_delta_x_norm = NaN;
-        bool post_step_pending = true;
+        bool step_accepted = false;
+
+        // post_step may change the objective (e.g., an adaptive barrier stiffness), so it must
+        // always run before the energy and gradient of the point it is given are evaluated.
+        if (m_track_info)
+            update_solver_info(objFunc(x));
+        objFunc.post_step(PostStepData(m_current.iterations, solver_info, x, grad));
 
         do
         {
@@ -342,28 +348,30 @@ namespace polysolve::nonlinear
                 log_and_throw_error(m_logger, "[{}][{}] Gradient is nan; stopping", descent_strategy_name(), m_line_search->name());
             }
 
-            // Report the initial point and each accepted iterate only after its
-            // energy and gradient have been evaluated. Retries do not emit a step.
-            if (post_step_pending)
+            // Query the stopping callbacks once per accepted iterate (not on retries), after its
+            // energy and gradient have been evaluated.
+            if (step_accepted)
             {
-                if (m_current.iterations > 0)
-                    m_current.fDeltaCount = (m_current.fDelta < m_stop_rescaled.fDelta) ? m_current.fDeltaCount + 1 : 0;
-                if (m_track_info)
-                    update_solver_info(energy);
-                objFunc.post_step(PostStepData(m_current.iterations, solver_info, x, grad));
-                post_step_pending = false;
+                step_accepted = false;
+                m_current.fDeltaCount = (m_current.fDelta < m_stop_rescaled.fDelta) ? m_current.fDeltaCount + 1 : 0;
 
-                if (m_current.iterations > 0)
+                if (objFunc.stop(x))
                 {
-                    if (objFunc.stop(x))
-                        m_status = Status::ObjectiveCustomStop;
-                    if (m_iteration_callback && m_iteration_callback(m_current))
-                        m_status = Status::ObjectiveCustomStop;
-                    if (!objFunc.callback(m_current, x))
-                        m_status = Status::ObjectiveCustomStop;
-                    if (m_status == Status::ObjectiveCustomStop)
-                        break;
+                    m_status = Status::ObjectiveCustomStop;
+                    m_logger.debug("[{}][{}] Objective decided to stop", descent_strategy_name(), m_line_search->name());
                 }
+                if (m_iteration_callback && m_iteration_callback(m_current))
+                {
+                    m_status = Status::ObjectiveCustomStop;
+                    m_logger.debug("[{}][{}] Iteration callback decided to stop", descent_strategy_name(), m_line_search->name());
+                }
+                if (!objFunc.callback(m_current, x))
+                {
+                    m_status = Status::ObjectiveCustomStop;
+                    m_logger.debug("[{}][{}] Objective callback decided to stop", descent_strategy_name(), m_line_search->name());
+                }
+                if (m_status == Status::ObjectiveCustomStop)
+                    break;
             }
 
             // Check convergence without these values to avoid impossible linear solves.
@@ -578,7 +586,11 @@ namespace polysolve::nonlinear
                     descent_strategy_name(), m_line_search->name(), m_current.print_message(), m_stop_rescaled.print_message());
 
             ++m_current.iterations;
-            post_step_pending = true;
+            step_accepted = true;
+
+            if (m_track_info)
+                update_solver_info(energy);
+            objFunc.post_step(PostStepData(m_current.iterations, solver_info, x, grad));
         } while (m_status == Status::Continue);
 
         if (stop_watch)

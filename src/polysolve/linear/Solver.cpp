@@ -20,6 +20,11 @@
 #endif
 #ifdef POLYSOLVE_WITH_UMFPACK
 #include <Eigen/UmfPackSupport>
+namespace polysolve::linear::detail
+{
+    template <typename MatrixType>
+    struct keeps_matrix_reference<Eigen::UmfPackLU<MatrixType>> : std::true_type {};
+} // namespace polysolve::linear::detail
 #endif
 #ifdef POLYSOLVE_WITH_SPQR
 #include <Eigen/SPQRSupport>
@@ -274,6 +279,22 @@ namespace polysolve::linear
         template <typename MatrixType>
         using SparseQRWithDefaultOrdering = Eigen::SparseQR<MatrixType, Eigen::COLAMDOrdering<typename MatrixType::StorageIndex>>;
 
+        // MINRES needs a positive definite preconditioner, and it is meant for indefinite
+        // matrices, whose diagonal can be negative: use its absolute value.
+        struct AbsDiagonalPreconditioner : public Eigen::DiagonalPreconditioner<double>
+        {
+            template <typename MatType>
+            AbsDiagonalPreconditioner &factorize(const MatType &mat)
+            {
+                Eigen::DiagonalPreconditioner<double>::factorize(mat);
+                m_invdiag = m_invdiag.cwiseAbs();
+                return *this;
+            }
+
+            template <typename MatType>
+            AbsDiagonalPreconditioner &compute(const MatType &mat) { return factorize(mat); }
+        };
+
         template <template <class, class> class SparseSolver, typename Precond>
         struct MakeSolver
         {
@@ -458,7 +479,9 @@ namespace polysolve::linear
         }
         else if (solver == "Eigen::LeastSquaresConjugateGradient")
         {
-            return PrecondHelper<LeastSquaresConjugateGradient, LeastSquareDiagonalPreconditioner<double>>::create(precond, "Eigen::LeastSquaresConjugateGradient");
+            // It iterates on A^T A: the diagonal of A (the default of the json interface) is not a valid preconditioner.
+            return PrecondHelper<LeastSquaresConjugateGradient, LeastSquareDiagonalPreconditioner<double>>::create(
+                precond == "Eigen::DiagonalPreconditioner" ? "" : precond, "Eigen::LeastSquaresConjugateGradient");
         }
         else if (solver == "Eigen::DGMRES")
         {
@@ -481,7 +504,8 @@ namespace polysolve::linear
         }
         else if (solver == "Eigen::MINRES")
         {
-            return PrecondHelperSym<MINRES>::create(precond, "Eigen::MINRES");
+            return PrecondHelperSym<MINRES, AbsDiagonalPreconditioner>::create(
+                precond == "Eigen::DiagonalPreconditioner" ? "" : precond, "Eigen::MINRES");
 #endif
         }
         else if (solver == "SaddlePointSolver")
@@ -632,7 +656,11 @@ namespace polysolve::linear
 #ifdef POLYSOLVE_WITH_HYPRE
         return "Hypre";
 #else
+#ifdef POLYSOLVE_LARGE_INDEX
+        return "Eigen::SparseLU"; // Eigen's iterative solvers are not available
+#else
         return "Eigen::BiCGSTAB";
+#endif
 #endif
 #endif
 #endif

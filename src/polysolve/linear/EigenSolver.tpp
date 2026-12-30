@@ -20,6 +20,10 @@ namespace polysolve::linear
         template <typename T>
         struct has_computation_info<T, std::void_t<decltype(std::declval<const T &>().info())>> : std::true_type {};
 
+        // Solvers that keep pointers to the factorized matrix and read it again in solve.
+        template <typename T>
+        struct keeps_matrix_reference : std::false_type {};
+
         inline const char *computation_info(Eigen::ComputationInfo info)
         {
             switch (info)
@@ -56,21 +60,31 @@ namespace polysolve::linear
         }
     }
 
+    template <typename SparseSolver>
+    const StiffnessMatrix &EigenDirect<SparseSolver>::input_matrix(const StiffnessMatrix &A)
+    {
+        if (A.isCompressed() && !detail::keeps_matrix_reference<SparseSolver>::value)
+            return A;
+        m_A = A;
+        m_A.makeCompressed();
+        return m_A;
+    }
+
     // Analyze sparsity pattern
     template <typename SparseSolver>
     void EigenDirect<SparseSolver>::analyze_pattern(const StiffnessMatrix &A, const int precond_num)
     {
-        m_Solver.analyzePattern(A);
+        m_Solver.analyzePattern(input_matrix(A));
     }
 
     // Factorize system matrix
     template <typename SparseSolver>
     void EigenDirect<SparseSolver>::factorize(const StiffnessMatrix &A)
     {
-        m_Solver.factorize(A);
-        if (m_Solver.info() == Eigen::NumericalIssue)
+        m_Solver.factorize(input_matrix(A));
+        if (m_Solver.info() != Eigen::Success)
         {
-            throw std::runtime_error("[EigenDirect] NumericalIssue encountered.");
+            throw std::runtime_error(std::string("[EigenDirect] ") + detail::computation_info(m_Solver.info()) + " encountered.");
         }
     }
 
@@ -125,6 +139,10 @@ namespace polysolve::linear
     {
         m_A = A;
         m_Solver.factorize(m_A);
+        if (m_Solver.info() != Eigen::Success) // status of the preconditioner
+        {
+            throw std::runtime_error("[" + m_Name + "] " + detail::computation_info(m_Solver.info()) + " while computing the preconditioner.");
+        }
     }
 
     // Solve the linear system

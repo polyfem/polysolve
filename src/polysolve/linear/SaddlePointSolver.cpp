@@ -158,7 +158,7 @@ namespace polysolve::linear
         result.setZero();
         num_iterations_ = 0;
         final_res_norm_ = rhs.norm();
-        if (final_res_norm_ <= conv_tol_)
+        if (final_res_norm_ == 0)
             return;
         const Eigen::VectorXd Rm = rhs.block(0, 0, precond_num_, 1);
         const Eigen::VectorXd Rc = rhs.block(precond_num_, 0, rhs.size() - precond_num_, 1);

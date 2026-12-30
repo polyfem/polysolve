@@ -1481,3 +1481,21 @@ TEST_CASE("audit-part3-saddle-singular-approximate-schur", "[audit][linear]")
     REQUIRE_NOTHROW(solver.solve(b, x));
     CHECK((A * x - b).norm() < 1e-8);
 }
+
+TEST_CASE("audit-part3-general-constraint-support", "[audit][solver]")
+{
+    for (const std::string method : {"L-BFGS-B", "MMA"})
+    {
+        INFO(method);
+        auto solver = BoxConstraintSolver::create(
+            {{"solver", method}, {"line_search", {{"method", "None"}}},
+             {"box_constraints", {{"bounds", {0.0, 2.0}}}}}, {}, 1, audit_logger());
+        auto &boxed = dynamic_cast<BoxConstraintSolver &>(*solver);
+        auto constraint = std::make_shared<AuditLinearConstraint>(Vector::Ones(1), 0.2);
+        if (method == "MMA")
+            CHECK_NOTHROW(boxed.add_constraint(constraint));
+        else
+            CHECK_THROWS_AS(boxed.add_constraint(constraint), std::invalid_argument);
+        CHECK_THROWS_AS(boxed.add_constraint(nullptr), std::invalid_argument);
+    }
+}

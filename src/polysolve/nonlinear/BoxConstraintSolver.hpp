@@ -42,6 +42,7 @@ namespace polysolve::nonlinear
             m_strategies.push_back(s);
         }
 
+        /// Add a general inequality (MMA only). Throws for box-only strategies.
         void add_constraint(const std::shared_ptr<Problem> &constraint);
 
     protected:

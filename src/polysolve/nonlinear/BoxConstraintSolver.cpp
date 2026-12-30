@@ -201,9 +201,15 @@ namespace polysolve::nonlinear
 
     void BoxConstraintSolver::add_constraint(const std::shared_ptr<Problem> &constraint)
     {
+        if (!constraint)
+            throw std::invalid_argument("A general inequality constraint must not be null");
+        if (m_strategies.empty())
+            throw std::invalid_argument("General inequality constraints require an MMA strategy");
+        for (const auto &strategy : m_strategies)
+            if (!std::dynamic_pointer_cast<MMA>(strategy))
+                throw std::invalid_argument("General inequality constraints are only supported by MMA; " + strategy->name() + " supports box bounds only");
         for (auto &strategy : m_strategies)
-            if (strategy->name() == "MMA")
-                std::dynamic_pointer_cast<MMA>(strategy)->add_constraint(constraint);
+            std::dynamic_pointer_cast<MMA>(strategy)->add_constraint(constraint);
     }
 
 } // namespace polysolve::nonlinear

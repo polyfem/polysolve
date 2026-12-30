@@ -928,6 +928,33 @@ TEST_CASE("audit-mma-default-tolerances", "[audit][solver]")
     CHECK((x - Vector::Constant(n, 2)).norm() < 1e-9);
 }
 
+TEST_CASE("audit-mma-nonfinite-gradient-at-bound", "[audit][solver]")
+{
+    const int invalid_kind = GENERATE(0, 1, 2);
+    const double invalid_gradient = invalid_kind == 0 ? std::numeric_limits<double>::quiet_NaN()
+                                   : invalid_kind == 1 ? std::numeric_limits<double>::infinity()
+                                                       : -std::numeric_limits<double>::infinity();
+    class InvalidGradientProblem : public AuditQuadratic
+    {
+    public:
+        explicit InvalidGradientProblem(double component)
+            : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)), component(component) {}
+        void gradient(const Vector &, Vector &grad) override { grad = Vector::Constant(1, component); }
+        double component;
+    } problem(invalid_gradient);
+    auto solver = BoxConstraintSolver::create({{"solver", "MMA"}, {"line_search", {{"method", "None"}}},
+                                              {"box_constraints", {{"bounds", {-2.0, 2.0}}}}},
+                                             {}, 1, audit_logger());
+    Vector x = Vector::Constant(1, invalid_kind == 2 ? 2.0 : -2.0);
+    // Projection can clip +/- infinity to the current bound, producing a
+    // false zero KKT residual. An invalid derivative cannot certify stationarity.
+    Vector gradient;
+    problem.gradient(x, gradient);
+    CHECK(std::isnan(dynamic_cast<BoxConstraintSolver &>(*solver).compute_grad_norm(problem, x, gradient)));
+    CHECK_THROWS(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NanEncountered);
+}
+
 TEST_CASE("audit-lbfgs-nonconvex-valley", "[audit][solver]")
 {
     class Rosenbrock : public AuditQuadratic

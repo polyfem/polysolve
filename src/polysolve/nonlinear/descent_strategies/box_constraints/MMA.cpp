@@ -70,6 +70,10 @@ namespace polysolve::nonlinear
             evaluate_constraints(x);
             lagrangian_grad += constraint_gradients_ * multipliers();
         }
+        // Projection would clip infinities to finite bounds and could turn an
+        // invalid derivative into an apparently stationary point.
+        if (!lagrangian_grad.allFinite())
+            return std::numeric_limits<double>::quiet_NaN();
         // Projection encodes the box-bound normal cone in Lagrangian stationarity.
         // A NaN in any of the gradients propagates to the norm, and stops the solver.
         return ((x - lagrangian_grad).cwiseMax<Eigen::PropagateNaN>(lower_bound).cwiseMin<Eigen::PropagateNaN>(upper_bound) - x).norm();

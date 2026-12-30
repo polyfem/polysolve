@@ -152,14 +152,18 @@ namespace polysolve::nonlinear
 
     Eigen::VectorXd BoxConstraintSolver::get_max_change(const Eigen::VectorXd &x) const
     {
-        if (max_change_.size() == x.size())
-            return max_change_;
-        else if (max_change_.size() == 1 && max_change_(0) > 0)
-            return Eigen::VectorXd::Ones(x.size()) * max_change_(0);
+        Eigen::VectorXd change;
+        if (max_change_.size() == 1)
+            change = Eigen::VectorXd::Constant(x.size(), max_change_(0));
+        else if (max_change_.size() == x.size())
+            change = max_change_;
         else
             log_and_throw_error(m_logger, "Invalid max change!");
 
-        return Eigen::VectorXd();
+        for (int i = 0; i < change.size(); ++i)
+            if (change(i) < 0)
+                change(i) = std::numeric_limits<double>::infinity();
+        return change;
     }
 
     void BoxConstraintSolver::add_constraint(const std::shared_ptr<Problem> &constraint)

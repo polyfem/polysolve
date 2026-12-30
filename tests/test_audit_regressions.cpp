@@ -505,3 +505,40 @@ TEST_CASE("audit-mma-feasibility-and-kkt", "[audit][solver]")
         }
     }
 }
+
+TEST_CASE("audit-box-disabled-move-limit", "[audit][solver]")
+{
+    const int dimension = GENERATE(1, 2);
+    const int mode = GENERATE(0, 1, 2, 3);
+    json params = {{"solver", "MMA"}, {"line_search", {{"method", "None"}}},
+                   {"box_constraints", {{"bounds", {-2.0, 2.0}}}}};
+    Vector expected_change = Vector::Constant(dimension, std::numeric_limits<double>::infinity());
+    if (mode == 1 || mode == 2)
+    {
+        const double change = mode == 1 ? 0 : 0.25;
+        params["box_constraints"]["max_change"] = change;
+        expected_change.setConstant(change);
+    }
+    else if (mode == 3)
+    {
+        std::vector<double> change(dimension, -1);
+        if (dimension == 2)
+        {
+            change[1] = 0.25;
+            expected_change(1) = 0.25;
+        }
+        params["box_constraints"]["max_change"] = change;
+    }
+    auto solver = BoxConstraintSolver::create(params, {}, 1, audit_logger());
+    auto &boxed = dynamic_cast<BoxConstraintSolver &>(*solver);
+    const Vector x = Vector::Zero(dimension);
+    Vector lower, upper;
+    REQUIRE_NOTHROW(lower = boxed.get_lower_bound(x));
+    REQUIRE_NOTHROW(upper = boxed.get_upper_bound(x));
+    for (int i = 0; i < dimension; ++i)
+    {
+        CHECK(lower(i) == Approx(std::max(-2.0, -expected_change(i))).margin(1e-14));
+        CHECK(upper(i) == Approx(std::min(2.0, expected_change(i))).margin(1e-14));
+        CHECK(lower(i) <= upper(i));
+    }
+}

@@ -375,7 +375,7 @@ TEST_CASE("audit-line-search-callback-state", "[audit][solver]")
         }
         int mode;
     } problem(mode);
-    auto solver = Solver::create({{"solver", "GradientDescent"}}, {}, 1, audit_logger());
+    auto solver = Solver::create({{"solver", "GradientDescent"}, {"line_search", {{"method", "None"}}}}, {}, 1, audit_logger());
     auto search = solver->line_search();
     search->set_is_final_strategy(true);
     search->reset_times();
@@ -1284,7 +1284,7 @@ TEST_CASE("audit-amgcl-block-size-after-parameters", "[audit][linear]")
 TEST_CASE("audit-line-search-endpoint-cached-state", "[audit][solver]")
 {
     // The energy only depends on what solution_changed computed, as in problems that cache their state.
-    // At a zero gradient there is no descent search, which is what calls it on the trial points.
+    // The no-search method must still synchronize and validate its shortened endpoint.
     class CachedStateProblem : public AuditQuadratic
     {
     public:
@@ -1498,4 +1498,48 @@ TEST_CASE("audit-part3-general-constraint-support", "[audit][solver]")
             CHECK_THROWS_AS(boxed.add_constraint(constraint), std::invalid_argument);
         CHECK_THROWS_AS(boxed.add_constraint(nullptr), std::invalid_argument);
     }
+}
+
+TEST_CASE("audit-part3-stationary-line-search-contract", "[audit][solver]")
+{
+    const std::string method = GENERATE("Armijo", "Backtracking", "RobustArmijo", "ResidualBacktracking", "None");
+    AuditCachedQuadratic problem(Matrix::Identity(1, 1), Vector::Zero(1));
+    auto solver = Solver::create({{"solver", "GradientDescent"}, {"line_search", {{"method", method}}}}, {}, 1, audit_logger());
+    Vector x = Vector::Zero(1), direction = Vector::Ones(1);
+    problem.solution_changed(x);
+    const double alpha = solver->line_search()->line_search(x, direction, problem);
+    if (method == "None")
+    {
+        CHECK(alpha == 1);
+        CHECK(problem.last_x == direction);
+    }
+    else
+    {
+        CHECK(std::isnan(alpha));
+        CHECK(problem.last_x == x);
+    }
+    CHECK(problem.begins == 1);
+    CHECK(problem.ends == 1);
+}
+
+TEST_CASE("audit-part3-stationary-adam-momentum", "[audit][solver]")
+{
+    class StationaryMomentum : public AuditQuadratic
+    {
+    public:
+        StationaryMomentum() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)) {}
+        void post_step(const PostStepData &data) override
+        {
+            if (data.iter_num > 0)
+                CHECK(value(data.x) < 1e-24);
+        }
+    } problem;
+    auto solver = Solver::create(
+        {{"solver", "ADAM"}, {"ADAM", {{"alpha", 1 + 1e-8}}},
+         {"first_grad_norm_tol", 0}, {"grad_norm_tol", 0}, {"x_delta_tol", 0},
+         {"max_iterations", 2}, {"allow_out_of_iterations", true},
+         {"line_search", {{"method", "Armijo"}}}}, {}, 1, audit_logger());
+    Vector x = Vector::Ones(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(std::abs(x(0)) < 1e-12);
 }

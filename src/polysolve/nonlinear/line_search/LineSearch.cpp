@@ -187,8 +187,6 @@ namespace polysolve::nonlinear::line_search
 
         const double collision_free_step_size = step_size;
 
-        const bool zero_gradient = objFunc.grad_norm(initial_grad, norm_type) < 1e-30;
-
         // TODO: Fix this
         const bool use_grad_norm = objFunc.grad_norm(initial_grad, norm_type) < use_grad_norm_tol * objFunc.grad_norm_rescaling(norm_type);
         const double starting_step_size = step_size;
@@ -196,7 +194,6 @@ namespace polysolve::nonlinear::line_search
         // ----------------------
         // Find descent step size
         // ----------------------
-        if (!zero_gradient)
         {
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "energy min in LS", classical_line_search_time, m_logger);
             step_size = compute_descent_step_size(x, delta_x, objFunc, use_grad_norm, initial_energy, initial_grad, step_size);
@@ -208,8 +205,7 @@ namespace polysolve::nonlinear::line_search
         }
 
         step_along(x, step_size, delta_x, m_trial_x);
-        // The energy can depend on what solution_changed computes. The descent search has called it at
-        // its last step, but it is skipped for a zero gradient.
+        // The energy can depend on what solution_changed computes.
         if (std::isfinite(step_size) && is_trial_feasible(m_trial_x)
             && (m_solution.size() != m_trial_x.size() || m_solution != m_trial_x))
             change_solution(objFunc, m_trial_x);

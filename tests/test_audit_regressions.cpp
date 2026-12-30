@@ -12,7 +12,13 @@
 #include <polysolve/nonlinear/descent_strategies/LBFGS.hpp>
 #include <polysolve/nonlinear/descent_strategies/Newton.hpp>
 #include <polysolve/nonlinear/descent_strategies/box_constraints/MMA.hpp>
+#include <polysolve/JSONUtils.hpp>
 #include <spdlog/spdlog.h>
+
+#include <atomic>
+#include <limits>
+#include <memory>
+#include <thread>
 
 namespace
 {
@@ -452,9 +458,15 @@ TEST_CASE("audit-callback-snapshots", "[audit][solver]")
             : AuditCachedQuadratic((mode == 0 ? 1.0 : 0.5) * Matrix::Identity(1, 1), Vector::Ones(1)), mode(mode) {}
         void post_step(const PostStepData &data) override
         {
-            gradient_error = std::max(gradient_error, (data.grad - H * (data.x - center)).norm());
-            if (data.solver_info.contains("energy"))
-                energy_error = std::max(energy_error, std::abs(data.solver_info["energy"].get<double>() - value(data.x)));
+            // post_step may change the objective, so it runs before the energy and gradient at
+            // data.x are evaluated: data.grad is the one at the start of the step.
+            if (data.iter_num > 0)
+            {
+                gradient_error = std::max(gradient_error, (data.grad - H * (start_x - center)).norm());
+                if (data.solver_info.contains("energy"))
+                    energy_error = std::max(energy_error, std::abs(data.solver_info["energy"].get<double>() - value(start_x)));
+            }
+            start_x = data.x;
             CHECK(data.iter_num == snapshots);
             ++snapshots;
         }
@@ -464,6 +476,7 @@ TEST_CASE("audit-callback-snapshots", "[audit][solver]")
             callback_error = std::max(callback_error, std::abs(criteria.gradNorm - (H * (x - center)).norm()));
             return mode != 1;
         }
+        Vector start_x;
         int mode, snapshots = 0, callbacks = 0;
         double gradient_error = 0, energy_error = 0, callback_error = 0;
     } problem(mode);
@@ -817,3 +830,402 @@ TEST_CASE("audit-prefactorized-dirichlet-original-matrix", "[audit][linear]")
         CHECK(std::abs((original * x)(1) - 5 * load) < 1e-12);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Regressions found while reviewing #142
+// ---------------------------------------------------------------------------
+
+TEST_CASE("audit-post-step-changes-objective", "[audit][solver]")
+{
+    // As an adaptive barrier stiffness: the objective changes in post_step.
+    class StiffeningProblem : public AuditQuadratic
+    {
+    public:
+        StiffeningProblem() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)) {}
+        double value(const Vector &x) override { return 0.5 * kappa * std::pow(x(0) - 1, 2) + 0.5 * x(0) * x(0); }
+        void gradient(const Vector &x, Vector &grad) override { grad = Vector::Constant(1, kappa * (x(0) - 1) + x(0)); }
+        void hessian(const Vector &, THessian &hessian) override { hessian = Matrix::Constant(1, 1, kappa + 1).sparseView(); }
+        void post_step(const PostStepData &data) override
+        {
+            if (data.iter_num == 1)
+                kappa = 2;
+        }
+        double kappa = 1;
+    } problem;
+    auto solver = Solver::create({{"solver", "Newton"}}, {{"solver", "Eigen::SimplicialLDLT"}}, 1, audit_logger());
+    Vector x = Vector::Zero(1), grad;
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    REQUIRE(problem.kappa == 2);
+    problem.gradient(x, grad);
+    CHECK(grad.norm() < 1e-9);
+    CHECK(x(0) == Approx(2.0 / 3));
+}
+
+TEST_CASE("audit-line-search-does-not-repeat-work", "[audit][solver]")
+{
+    const std::string method = GENERATE("RobustArmijo", "Backtracking", "None");
+    class CountingProblem : public AuditCachedQuadratic
+    {
+    public:
+        CountingProblem() : AuditCachedQuadratic(Matrix::Identity(2, 2), Vector::Ones(2)) {}
+        void solution_changed(const Vector &x) override { ++changes; AuditCachedQuadratic::solution_changed(x); }
+        int changes = 0;
+    } problem;
+    auto solver = Solver::create({{"solver", "GradientDescent"}, {"line_search", {{"method", method}}}}, {}, 1, audit_logger());
+    const Vector x = Vector::Zero(2), direction = Vector::Ones(2);
+    REQUIRE(solver->line_search()->line_search(x, direction, problem) == 1);
+    CHECK(problem.changes == 1);
+    CHECK((problem.last_x - direction).norm() == 0);
+}
+
+TEST_CASE("audit-armijo-residual-problem", "[audit][solver]")
+{
+    // r(x) = -(x - c): the Newton direction has a positive product with r.
+    class ResidualProblem : public AuditQuadratic
+    {
+    public:
+        ResidualProblem() : AuditQuadratic(-Matrix::Identity(2, 2), (Vector(2) << 1, -2).finished()) {}
+        bool is_residual() const override { return true; }
+        double value(const Vector &x) override { return 0.5 * (H * (x - center)).squaredNorm(); }
+    } problem;
+    const std::string method = GENERATE("Armijo", "RobustArmijo");
+    auto solver = Solver::create({{"solver", "Newton"}, {"line_search", {{"method", method}}}}, {{"solver", "Eigen::SimplicialLDLT"}}, 1, audit_logger());
+    Vector x = Vector::Zero(2);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK((x - problem.center).norm() < 1e-9);
+}
+
+TEST_CASE("audit-mma-default-tolerances", "[audit][solver]")
+{
+    const int n = GENERATE(2, 500);
+    const bool nan_gradient = GENERATE(false, true);
+    const double constraint_scale = GENERATE(1.0, 1e6);
+    class Objective : public AuditQuadratic
+    {
+    public:
+        Objective(int n, bool nan_gradient) : AuditQuadratic(Matrix::Identity(n, n), Vector::Constant(n, 5)), nan_gradient(nan_gradient) {}
+        void gradient(const Vector &x, Vector &grad) override
+        {
+            AuditQuadratic::gradient(x, grad);
+            if (nan_gradient)
+                grad(0) = std::numeric_limits<double>::quiet_NaN();
+        }
+        bool nan_gradient;
+    } problem(n, nan_gradient);
+    auto solver = BoxConstraintSolver::create({{"solver", "MMA"}, {"line_search", {{"method", "None"}}}, {"box_constraints", {{"bounds", {-2.0, 2.0}}, {"max_change", 4.0}}}}, {}, 1, audit_logger());
+    // mean(x) <= 3 is never active in the box.
+    dynamic_cast<BoxConstraintSolver &>(*solver).add_constraint(std::make_shared<AuditLinearConstraint>(Vector::Constant(n, constraint_scale / n), 3 * constraint_scale));
+    Vector x = Vector::Zero(n);
+    if (nan_gradient)
+    {
+        CHECK_THROWS(solver->minimize(problem, x));
+        CHECK(solver->status() == Status::NanEncountered);
+        return;
+    }
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::GradNormTolerance);
+    CHECK((x - Vector::Constant(n, 2)).norm() < 1e-9);
+}
+
+TEST_CASE("audit-lbfgs-nonconvex-valley", "[audit][solver]")
+{
+    class Rosenbrock : public AuditQuadratic
+    {
+    public:
+        Rosenbrock() : AuditQuadratic(Matrix::Identity(2, 2), Vector::Ones(2)) {}
+        double value(const Vector &x) override { return 100 * std::pow(x(1) - x(0) * x(0), 2) + std::pow(1 - x(0), 2); }
+        void gradient(const Vector &x, Vector &grad) override
+        {
+            const double a = x(1) - x(0) * x(0);
+            grad = (Vector(2) << -400 * x(0) * a - 2 * (1 - x(0)), 200 * a).finished();
+        }
+    } problem;
+    auto solver = Solver::create({{"solver", "L-BFGS"}, {"max_iterations", 100}}, {}, 1, audit_logger());
+    Vector x = (Vector(2) << -1.2, 1).finished();
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK((x - problem.center).norm() < 1e-6);
+}
+
+#ifndef POLYSOLVE_LARGE_INDEX
+TEST_CASE("audit-least-squares-json-default-preconditioner", "[audit][linear]")
+{
+    auto solver = linear::Solver::create(json{{"solver", "Eigen::LeastSquaresConjugateGradient"}}, audit_logger());
+    const Matrix A = (Vector(2) << 1, -1).finished().asDiagonal();
+    const StiffnessMatrix sparse = A.sparseView();
+    const Vector b = (Vector(2) << 1, -1).finished();
+    Vector x = Vector::Zero(2);
+    solver->analyze_pattern(sparse, 2);
+    solver->factorize(sparse);
+    solver->solve(b, x);
+    CHECK((x - Vector::Ones(2)).norm() < 1e-9);
+}
+#endif
+
+TEST_CASE("audit-saddle-small-rhs", "[audit][linear]")
+{
+    linear::SaddlePointSolver solver;
+    solver.set_parameters({{"symmetric_solver_name", "Eigen::SparseLU"}, {"asymmetric_solver_name", "Eigen::SparseLU"}});
+    Matrix A(2, 2);
+    A << 2, 1, 1, 0;
+    const StiffnessMatrix sparse = A.sparseView();
+    solver.analyze_pattern(sparse, 1);
+    solver.factorize(sparse);
+    const Vector b = 1e-9 * Vector::Ones(2);
+    Vector x = Vector::Zero(2);
+    solver.solve(b, x);
+    CHECK((A * x - b).norm() < 1e-10 * b.norm());
+}
+
+TEST_CASE("audit-mma-frozen-variable-and-constraint-cost", "[audit][solver]")
+{
+    class CountingConstraint : public AuditLinearConstraint
+    {
+    public:
+        using AuditLinearConstraint::AuditLinearConstraint;
+        void solution_changed(const Vector &) override { ++changes; }
+        int changes = 0;
+    };
+    AuditQuadratic problem(Matrix::Identity(2, 2), Vector::Constant(2, 5));
+    auto constraint = std::make_shared<CountingConstraint>(Vector::Constant(2, 1), 1.5);
+    auto solver = BoxConstraintSolver::create({{"solver", "MMA"}, {"line_search", {{"method", "None"}}}, {"grad_norm_tol", 1e-6}, {"box_constraints", {{"bounds", {-2.0, 2.0}}, {"max_change", {0.0, 4.0}}}}}, {}, 1, audit_logger());
+    dynamic_cast<BoxConstraintSolver &>(*solver).add_constraint(constraint);
+    Vector x = Vector::Zero(2);
+    // The first variable cannot move, so it is not stationary: run out of iterations at the constrained optimum.
+    CHECK_THROWS(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::IterationLimit);
+    CHECK(x(0) == 0);
+    CHECK(x(1) == Approx(1.5).margin(1e-5));
+    CHECK(constraint->changes == solver->current_criteria().iterations + 1); // one per iterate
+}
+
+#if defined(POLYSOLVE_WITH_HYPRE) || defined(POLYSOLVE_WITH_CPU_HYBRID) || defined(POLYSOLVE_WITH_AMGCL)
+namespace
+{
+    StiffnessMatrix audit_laplacian(const int n)
+    {
+        std::vector<Eigen::Triplet<double>> t;
+        for (int i = 0; i < n; ++i)
+        {
+            t.emplace_back(i, i, 3);
+            if (i > 0)
+            {
+                t.emplace_back(i, i - 1, -1);
+                t.emplace_back(i - 1, i, -1);
+            }
+        }
+        StiffnessMatrix A(n, n);
+        A.setFromTriplets(t.begin(), t.end());
+        return A;
+    }
+
+    Eigen::VectorXd audit_solve(linear::Solver &solver, const StiffnessMatrix &A, const Eigen::VectorXd &b)
+    {
+        Eigen::VectorXd x = Eigen::VectorXd::Zero(b.size());
+        solver.analyze_pattern(A, A.rows());
+        solver.factorize(A);
+        solver.solve(b, x);
+        return x;
+    }
+} // namespace
+#endif
+
+#ifdef POLYSOLVE_WITH_CPU_HYBRID
+TEST_CASE("audit-cpu-hybrid-small-systems", "[audit][linear]")
+{
+    // Fewer rows than p * (p - 2), with p ranks, used to abort the process.
+    auto solver = linear::Solver::create("CPUHybrid", "");
+    for (const int n : {0, 1, 2, 3, 4, 5, 8, 12, 17, 24, 40, 100, 224})
+    {
+        const StiffnessMatrix A = audit_laplacian(n);
+        const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(n, 1, 2);
+        INFO("n=" << n);
+        CHECK((A * audit_solve(*solver, A, b) - b).norm() <= 1e-8 * b.norm());
+    }
+}
+
+TEST_CASE("audit-cpu-hybrid-uncompressed-and-nan", "[audit][linear]")
+{
+    const int n = 600;
+    StiffnessMatrix A = audit_laplacian(n);
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(n, 1, 2);
+    auto solver = linear::Solver::create("CPUHybrid", "");
+    A.reserve(Eigen::VectorXi::Constant(n, 8)); // leaves gaps in the arrays
+    REQUIRE_FALSE(A.isCompressed());
+    CHECK((A * audit_solve(*solver, A, b) - b).norm() <= 1e-8 * b.norm());
+
+    A.coeffRef(7, 7) = std::numeric_limits<double>::quiet_NaN();
+    audit_solve(*solver, A, b);
+    json info;
+    solver->get_info(info);
+    CHECK(info["num_iterations"].get<int>() < 10); // not max_iter
+}
+#endif
+
+#ifdef POLYSOLVE_WITH_HYPRE
+TEST_CASE("audit-hypre-reports-true-residual", "[audit][linear]")
+{
+    const int n = 300;
+    StiffnessMatrix A = audit_laplacian(n);
+    Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(n, 1, 2);
+    auto solver = linear::Solver::create("Hypre", "");
+    json info;
+    const Eigen::VectorXd x = audit_solve(*solver, A, b);
+    solver->get_info(info);
+    CHECK(info["final_res_norm"].get<double>() == Approx((A * x - b).norm() / b.norm()).margin(1e-14));
+
+    b(3) = std::numeric_limits<double>::quiet_NaN();
+    audit_solve(*solver, A, b);
+    solver->get_info(info);
+    CHECK(!(info["final_res_norm"].get<double>() < 1)); // it was 0
+}
+
+TEST_CASE("audit-hypre-two-threads", "[audit][linear]")
+{
+    // One thread starts and stops the ranks while the other one solves alone.
+    const StiffnessMatrix A = audit_laplacian(200);
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(200, 1, 2);
+    std::atomic<int> failures = 0;
+    const auto work = [&] {
+        for (int i = 0; i < 40; ++i)
+        {
+            auto solver = linear::Solver::create("Hypre", "");
+            if (!((A * audit_solve(*solver, A, b) - b).norm() <= 1e-8 * b.norm()))
+                ++failures;
+        }
+    };
+    std::thread other(work);
+    work();
+    other.join();
+    CHECK(failures == 0);
+}
+#endif
+
+TEST_CASE("audit-json-ragged-matrix", "[audit][json]")
+{
+    const json ragged = json::parse("[[1, 2], [3, 4, 5]]");
+    CHECK_THROWS(ragged.get<Eigen::MatrixXd>());
+}
+
+namespace
+{
+    // 2D Laplacian, plus shift on the diagonal
+    StiffnessMatrix audit_grid(const int side, const double shift = 0.1)
+    {
+        std::vector<Eigen::Triplet<double>> t;
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x)
+            {
+                const int k = y * side + x;
+                t.emplace_back(k, k, 4 + shift);
+                for (const int l : {x > 0 ? k - 1 : -1, y > 0 ? k - side : -1})
+                    if (l >= 0)
+                    {
+                        t.emplace_back(k, l, -1);
+                        t.emplace_back(l, k, -1);
+                    }
+            }
+        StiffnessMatrix A(side * side, side * side);
+        A.setFromTriplets(t.begin(), t.end());
+        return A;
+    }
+} // namespace
+
+TEST_CASE("audit-uncompressed-and-temporary-matrices", "[audit][linear]")
+{
+    // Inserting an entry leaves gaps in the arrays, which some libraries read directly. Others keep
+    // a pointer to the matrix until the solve, when the caller may have destroyed it.
+    StiffnessMatrix A = audit_grid(20);
+    A.coeffRef(3, 300) = -0.5;
+    A.coeffRef(300, 3) = -0.5;
+    REQUIRE_FALSE(A.isCompressed());
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(A.rows(), 1, 2);
+    for (const std::string &name : linear::Solver::available_solvers())
+    {
+        // cuDSS, MAS, ... have their own tests
+        if (name.rfind("Eigen::", 0) != 0 && name != "Pardiso" && name != "AMGCL" && name != "Hypre" && name != "CPUHybrid")
+            continue;
+        auto solver = linear::Solver::create(name, "");
+        if (solver->is_dense())
+            continue;
+        INFO(name);
+        Eigen::VectorXd x = Eigen::VectorXd::Zero(b.size());
+        {
+            auto temporary = std::make_unique<StiffnessMatrix>(A);
+            solver->analyze_pattern(*temporary, A.rows());
+            solver->factorize(*temporary);
+            for (Eigen::Index i = 0; i < temporary->data().size(); ++i)
+                temporary->valuePtr()[i] = std::numeric_limits<double>::quiet_NaN();
+        }
+        solver->solve(b, x);
+        CHECK((A * x - b).norm() < 1e-6 * b.norm());
+    }
+}
+
+TEST_CASE("audit-failed-preconditioner-throws", "[audit][linear]")
+{
+#ifndef POLYSOLVE_LARGE_INDEX
+    StiffnessMatrix A = audit_grid(5);
+    A.prune([](const Eigen::Index row, const Eigen::Index, const double) { return row != 7; }); // an empty row
+    auto solver = linear::Solver::create("Eigen::GMRES", "Eigen::IncompleteLUT");
+    solver->analyze_pattern(A, A.rows());
+    CHECK_THROWS(solver->factorize(A)); // the solution was NaN
+#endif
+}
+
+TEST_CASE("audit-minres-indefinite", "[audit][linear]")
+{
+#ifndef POLYSOLVE_LARGE_INDEX
+    StiffnessMatrix A = audit_grid(12);
+    for (int i = 0; i < A.rows(); i += 5)
+        A.coeffRef(i, i) = -5;
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(A.rows(), 1, 2);
+    auto solver = linear::Solver::create({{"solver", "Eigen::MINRES"}}, audit_logger());
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(b.size());
+    solver->analyze_pattern(A, A.rows());
+    solver->factorize(A);
+    solver->solve(b, x);
+    CHECK((A * x - b).norm() < 1e-6 * b.norm());
+#endif
+}
+
+TEST_CASE("audit-fem-empty-and-spectrum", "[audit][linear]")
+{
+    auto solver = linear::Solver::create("Eigen::SparseLU", "");
+    {
+        StiffnessMatrix empty(0, 0);
+        Eigen::VectorXd f(0), u(0);
+        linear::prefactorize(*solver, empty, {}, 0);
+        linear::dirichlet_solve_prefactorized(*solver, empty, f, {}, u);
+        CHECK(u.size() == 0);
+    }
+    for (const int n : {2, 30})
+    {
+        StiffnessMatrix A(n, n);
+        for (int i = 0; i < n; ++i)
+            A.insert(i, i) = i + 2;
+        A.makeCompressed();
+        Eigen::VectorXd f = Eigen::VectorXd::Ones(n), u;
+        // too small for a spectrum: it threw, after the solve
+        const Eigen::Vector4d spectrum = linear::dirichlet_solve(*solver, A, f, {}, u, n, "", true);
+        CHECK((A * u - Eigen::VectorXd::Ones(n)).norm() < 1e-12);
+#ifdef POLYSOLVE_WITH_SPECTRA
+        if (n == 30)
+            CHECK((spectrum - Eigen::Vector4d(2, 3, 30, 31)).norm() < 1e-6);
+#endif
+    }
+}
+
+#ifdef POLYSOLVE_WITH_AMGCL
+TEST_CASE("audit-amgcl-block-size-after-parameters", "[audit][linear]")
+{
+    auto solver = linear::Solver::create({{"solver", "AMGCL"}, {"AMGCL", {{"solver", {{"maxiter", 2}}}}}}, audit_logger());
+    const int block = GENERATE(1, 2, 3);
+    solver->set_block_size(block);
+    const StiffnessMatrix A = audit_grid(30, 0.001);
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(A.rows(), 1, 2);
+    audit_solve(*solver, A, b);
+    json info;
+    solver->get_info(info);
+    CHECK(info["num_iterations"].get<int>() <= 2);
+}
+#endif

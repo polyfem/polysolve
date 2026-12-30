@@ -753,3 +753,26 @@ TEST_CASE("mixed_integer_errors", "[mixed_integer]")
         REQUIRE(solver->info()["integer_variables"] == 2);
     }
 }
+
+TEST_CASE("mixed_integer_not_representable", "[mixed_integer]")
+{
+    // null: the default linear solver, as without "solver"
+    auto solver = Solver::create(json::object(), {{"solver", nullptr}}, test_logger());
+    Eigen::SparseMatrix<double> one(1, 1);
+    one.insert(0, 0) = 1;
+    const StiffnessMatrix A = one;
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(1);
+    // 1e20 is not a 64-bit integer: it was "rounded" to 9.2e18
+    CHECK_THROWS(solver->solve(A, Eigen::VectorXd::Constant(1, 1e20), {0}, x));
+}
+
+TEST_CASE("mixed_integer_bad_initial_guess", "[mixed_integer]")
+{
+    Eigen::MatrixXd dense(2, 2);
+    dense << 2, 1, 1, 2;
+    const StiffnessMatrix A = dense.sparseView();
+    const Eigen::VectorXd b = Eigen::VectorXd::Constant(2, 3); // minimizer: (1, 1)
+    Eigen::VectorXd x = Eigen::VectorXd::Constant(2, std::numeric_limits<double>::quiet_NaN());
+    Solver::create({{"initial_full_solve", false}}, json::object(), test_logger())->solve(A, b, {0}, x);
+    CHECK((x - Eigen::VectorXd::Ones(2)).norm() < 1e-2);
+}

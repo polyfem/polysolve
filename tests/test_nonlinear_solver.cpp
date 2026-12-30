@@ -490,7 +490,8 @@ TEST_CASE("nonlinear-gradient-fd", "[solver]")
 
 TEST_CASE("nonlinear-easier", "[solver]")
 {
-    test_solvers(Solver::available_solvers(), 5000, true);
+    // StochasticADAM can need slightly more than 5000 iterations, depending on the random sequence
+    test_solvers(Solver::available_solvers(), 20000, true);
 }
 
 TEST_CASE("nonlinear-box-constraint", "[solver]")

@@ -677,3 +677,20 @@ TEST_CASE("audit-hypre-preconditioner-cycles", "[audit][linear]")
     CHECK(residual[1] < 0.9 * residual[0]);
 }
 #endif
+
+TEST_CASE("audit-fem-scale-independent-pruning", "[audit][linear]")
+{
+    const double scale = GENERATE(1.0, 1e-4);
+    StiffnessMatrix A(3, 3);
+    A.insert(0, 0) = scale;
+    A.insert(1, 1) = scale * 1e-16;
+    A.insert(2, 2) = 0; // An actually zero column should still be removed.
+    A.makeCompressed();
+    Vector b(3);
+    b << scale, 2 * scale * 1e-16, 0;
+    Vector x = Vector::Zero(3);
+    auto solver = linear::Solver::create("Eigen::SimplicialLDLT", "");
+    REQUIRE_NOTHROW(linear::dirichlet_solve(*solver, A, b, {}, x, 3, "", false, true));
+    const Vector expected = (Vector(3) << 1, 2, 0).finished();
+    CHECK((x - expected).norm() < 1e-12);
+}

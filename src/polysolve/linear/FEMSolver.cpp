@@ -185,12 +185,12 @@ namespace polysolve::linear
                 {
                     if (skip_last_cols)
                     {
-                        if (it.row() != A.rows() - 1 && it.col() != A.cols() - 1 && fabs(it.value()) > 1e-12)
+                        if (it.row() != A.rows() - 1 && it.col() != A.cols() - 1 && it.value() != 0)
                             zero_col[it.col()] = false;
                     }
                     else
                     {
-                        if (fabs(it.value()) > 1e-12)
+                        if (it.value() != 0)
                             zero_col[it.col()] = false;
                     }
                 }

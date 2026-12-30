@@ -36,33 +36,25 @@ namespace polysolve::nonlinear
         const TVector &grad,
         TVector &direction)
     {
-        if (m_prev_.size() == 0)
-            m_prev_ = Eigen::VectorXd::Zero(x.size());
-        if (v_prev_.size() == 0)
-            v_prev_ = Eigen::VectorXd::Zero(x.size());
+        if (m_prev_.size() != x.size() || v_prev_.size() != x.size())
+            reset(x.size());
 
         TVector grad_modified = grad;
 
         if (is_stochastic_)
         {
-            Eigen::VectorXd mask = (Eigen::VectorXd::Random(direction.size()).array() + 1.) / 2.;
-            for (int i = 0; i < direction.size(); ++i)
+            Eigen::VectorXd mask = (Eigen::VectorXd::Random(grad.size()).array() + 1.) / 2.;
+            for (int i = 0; i < grad.size(); ++i)
                 grad_modified(i) *= (mask(i) < erase_component_probability_) ? 0. : 1.;
         }
 
-        TVector m = (beta_1_ * m_prev_) + ((1 - beta_1_) * grad_modified);
-        TVector v = beta_2_ * v_prev_;
-        for (int i = 0; i < v.size(); ++i)
-            v(i) += (1 - beta_2_) * grad_modified(i) * grad_modified(i);
-
-        m = m.array() / (1 - pow(beta_1_, t_));
-        v = v.array() / (1 - pow(beta_2_, t_));
-
-        direction = -alpha_ * m;
-        for (int i = 0; i < v.size(); ++i)
-            direction(i) /= sqrt(v(i) + epsilon_);
+        m_prev_ = beta_1_ * m_prev_ + (1 - beta_1_) * grad_modified;
+        v_prev_ = beta_2_ * v_prev_ + (1 - beta_2_) * grad_modified.array().square().matrix();
 
         ++t_;
+        const TVector m = m_prev_ / (1 - std::pow(beta_1_, t_));
+        const TVector v = v_prev_ / (1 - std::pow(beta_2_, t_));
+        direction = -alpha_ * m.array() / (v.array().sqrt() + epsilon_);
 
         return true;
     }

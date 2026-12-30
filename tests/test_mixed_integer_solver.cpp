@@ -753,3 +753,78 @@ TEST_CASE("mixed_integer_errors", "[mixed_integer]")
         REQUIRE(solver->info()["integer_variables"] == 2);
     }
 }
+
+TEST_CASE("mixed_integer_not_representable", "[mixed_integer]")
+{
+    // null: the default linear solver, as without "solver"
+    auto solver = Solver::create(json::object(), {{"solver", nullptr}}, test_logger());
+    Eigen::SparseMatrix<double> one(1, 1);
+    one.insert(0, 0) = 1;
+    const StiffnessMatrix A = one;
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(1);
+    // 1e20 is not a 64-bit integer: it was "rounded" to 9.2e18
+    CHECK_THROWS(solver->solve(A, Eigen::VectorXd::Constant(1, 1e20), {0}, x));
+}
+
+TEST_CASE("mixed_integer_bad_initial_guess", "[mixed_integer]")
+{
+    Eigen::MatrixXd dense(2, 2);
+    dense << 2, 1, 1, 2;
+    const StiffnessMatrix A = dense.sparseView();
+    const Eigen::VectorXd b = Eigen::VectorXd::Constant(2, 3); // minimizer: (1, 1)
+    Eigen::VectorXd x = Eigen::VectorXd::Constant(2, std::numeric_limits<double>::quiet_NaN());
+    Solver::create({{"initial_full_solve", false}}, json::object(), test_logger())->solve(A, b, {0}, x);
+    CHECK((x - Eigen::VectorXd::Ones(2)).norm() < 1e-2);
+}
+
+TEST_CASE("mixed_integer_scale", "[mixed_integer]")
+{
+    // The tolerances of the iterative levels are relative: scaling the energy changes nothing
+    Eigen::MatrixXd dense(3, 3);
+    dense << 4, 1, 1, 1, 4, 1, 1, 1, 4;
+    const Eigen::Vector3d target(0.8, 2.3, -1.4);
+    const json params = {{"initial_full_solve", false}, {"final_full_solve", false}, {"full_solve_fallback", false}};
+    Eigen::VectorXd expected;
+    for (const double scale : {1., 1e-9, 1e9})
+    {
+        const Eigen::MatrixXd scaled = scale * dense;
+        const StiffnessMatrix A = scaled.sparseView();
+        Eigen::VectorXd x = Eigen::VectorXd::Zero(3);
+        Solver::create(params, json::object(), test_logger())->solve(A, scaled * target, {0}, x);
+        if (scale == 1)
+            expected = x;
+        CHECK((x - expected).norm() < 1e-2);
+        CHECK((A * x - scaled * target).tail(2).lpNorm<Eigen::Infinity>() < 2e-3 * (scaled * target).lpNorm<Eigen::Infinity>());
+    }
+}
+
+TEST_CASE("mixed_integer_local_symmetry", "[mixed_integer][audit]")
+{
+    const double scale = GENERATE(1e-100, 1.0, 1e100);
+    StiffnessMatrix A(3, 3);
+    A.insert(0, 0) = scale * 1e12;
+    A.insert(1, 1) = scale * 2;
+    A.insert(2, 2) = scale * 3;
+    A.insert(1, 2) = scale;
+    const Eigen::VectorXd b = Eigen::VectorXd::Zero(3);
+    CHECK_THROWS_AS(FixedSystem(A, b), std::invalid_argument);
+    A.coeffRef(2, 1) = scale * (1 + 1e-10);
+    REQUIRE_NOTHROW(FixedSystem(A, b));
+    FixedSystem system(A, b);
+    CHECK(system.matrix().coeff(1, 2) == system.matrix().coeff(2, 1));
+    CHECK(system.matrix().coeff(1, 2) / scale == Approx(1 + 0.5e-10));
+    A.coeffRef(2, 1) = scale * 0.9;
+    CHECK_THROWS_AS(FixedSystem(A, b), std::invalid_argument);
+}
+
+TEST_CASE("mixed_integer_symmetric_extreme_coefficients", "[mixed_integer][audit]")
+{
+    const double value = GENERATE(std::numeric_limits<double>::denorm_min(),
+                                 0.75 * std::numeric_limits<double>::max());
+    StiffnessMatrix A(2, 2);
+    A.insert(0, 0) = A.insert(1, 1) = value;
+    A.insert(0, 1) = A.insert(1, 0) = value;
+    FixedSystem system(A, Eigen::Vector2d::Zero());
+    CHECK(system.matrix().coeff(0, 1) == value);
+    CHECK(system.matrix().coeff(1, 0) == value);
+}

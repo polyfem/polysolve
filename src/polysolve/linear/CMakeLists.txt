@@ -3,6 +3,7 @@ set(SOURCES
     FEMSolver.hpp
     Solver.cpp
     Solver.hpp
+    Symmetry.hpp
     AMGCL.cpp
     AMGCL.hpp
     EigenSolver.hpp
@@ -29,10 +30,15 @@ endif()
 
 if(POLYSOLVE_WITH_CUDA)
     list(APPEND SOURCES
-        GPUHybridSolver.cu
-        GPUHybridSolver.hpp
         cuDSS.hpp
         cuDSS.cpp
+    )
+endif()
+
+if(POLYSOLVE_WITH_CUDA AND POLYSOLVE_WITH_HYPRE)
+    list(APPEND SOURCES
+        GPUHybridSolver.cu
+        GPUHybridSolver.hpp
     )
 endif()
 
@@ -43,14 +49,14 @@ if(POLYSOLVE_WITH_MPI)
     )
 endif()
 
-if(POLYSOLVE_WITH_MPI AND NOT POLYSOLVE_LARGE_INDEX)
+if(POLYSOLVE_WITH_MPI AND POLYSOLVE_WITH_HYPRE AND NOT POLYSOLVE_LARGE_INDEX)
     list(APPEND SOURCES
         CPUHybridSolver.cpp
         CPUHybridSolver.hpp
     )
 endif()
 
-if(POLYSOLVE_WITH_CUDA AND NOT WIN32 AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
+if(POLYSOLVE_WITH_CUDA AND NOT WIN32 AND NOT POLYSOLVE_LARGE_INDEX AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
     list(APPEND SOURCES
         MASSolver.cu
         MASSolver.hpp

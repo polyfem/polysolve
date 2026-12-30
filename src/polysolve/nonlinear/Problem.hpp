@@ -116,7 +116,7 @@ namespace polysolve::nonlinear
         /// @brief Callback function used to determine if the solver should stop.
         /// @param state Current state of the solver.
         /// @param x Current solution.
-        /// @return True if the solver should stop, false otherwise.
+        /// @return True to continue, false to stop.
         virtual bool callback(const Criteria &state, const TVector &x) { return true; }
 
         /// @brief Callback function used Determine if the solver should stop.
@@ -128,8 +128,16 @@ namespace polysolve::nonlinear
         virtual double step_norm_rescaling(const NormType norm_type) const { return 1; }
         virtual double energy_norm_rescaling(const NormType norm_type) const { return 1; }
 
-        virtual double grad_norm(const TVector &grad, const NormType norm_type) const { return grad.norm(); }
-        virtual double step_norm(const TVector &x, const NormType norm_type) const { return x.norm(); }
+        /// Euclidean and L2 both mean the vector two-norm by default. Overrides
+        /// may supply application-specific weighting for each norm type.
+        virtual double grad_norm(const TVector &grad, const NormType norm_type) const
+        {
+            return grad.size() == 0 ? 0 : norm_type == NormType::Linf ? grad.lpNorm<Eigen::Infinity>() : grad.norm();
+        }
+        virtual double step_norm(const TVector &x, const NormType norm_type) const
+        {
+            return x.size() == 0 ? 0 : norm_type == NormType::Linf ? x.lpNorm<Eigen::Infinity>() : x.norm();
+        }
 
         /// --- Misc ----------------------------------------------------------
 

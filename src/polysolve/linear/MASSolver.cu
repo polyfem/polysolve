@@ -12,6 +12,7 @@
 #include <cuda/std/cmath>
 #include <cuda/std/span>
 #include <cuda/std/optional>
+#include <cuda/std/limits>
 
 #include <chrono>
 #include <stdexcept>
@@ -40,9 +41,10 @@ namespace polysolve::linear
             return std::chrono::duration<double>(clock::now() - begin).count();
         }
 
-        /// Device scalar devision num / denom.
-        /// Defaults to zero when denom is small because we only check termination condition every 10
-        /// PCG iterations and beta should be zero if we already arrive at solution.
+        /// Device scalar division num / denom. Small nonzero inner products
+        /// remain valid at small RHS scales. A zero denominator gives a zero
+        /// update: it appears by round-off after convergence, and stopping is
+        /// decided on the true residual, so it cannot hide a breakdown.
         void scalar_division(
             ctd::span<const double> num,
             ctd::span<const double> denom,
@@ -50,7 +52,7 @@ namespace polysolve::linear
             CudaRuntime rt)
         {
             auto op = [num, denom, out] __device__(int) {
-                out[0] = (ctd::abs(denom[0]) < 1e-20) ? 0.0 : (num[0] / denom[0]);
+                out[0] = denom[0] != 0 ? num[0] / denom[0] : 0.0;
             };
             cub::DeviceFor::Bulk(1, op, rt.stream.get());
         }
@@ -255,8 +257,8 @@ namespace polysolve::linear
             CuSparseVec y_desc(*Ap_);
             size_t workspace_size = 0;
 
-            cusparseSetStream(cusparse_handle_.raw, rt.stream.get());
-            cusparseSpMV_bufferSize(
+            check_cusparse(cusparseSetStream(cusparse_handle_.raw, rt.stream.get()));
+            check_cusparse(cusparseSpMV_bufferSize(
                 cusparse_handle_.raw,
                 CUSPARSE_OPERATION_NON_TRANSPOSE,
                 &alpha,
@@ -266,7 +268,7 @@ namespace polysolve::linear
                 y_desc.raw,
                 CUDA_R_64F,
                 CUSPARSE_SPMV_ALG_DEFAULT,
-                &workspace_size);
+                &workspace_size));
 
             spmv_workspace_ = safe_alloc<char>(workspace_size, rt, "cusparse_workspace");
         }
@@ -278,8 +280,8 @@ namespace polysolve::linear
             CuSparseConstVec x_desc(x);
             CuSparseVec y_desc(y);
 
-            cusparseSetStream(cusparse_handle_.raw, rt.stream.get());
-            cusparseSpMV(
+            check_cusparse(cusparseSetStream(cusparse_handle_.raw, rt.stream.get()));
+            check_cusparse(cusparseSpMV(
                 cusparse_handle_.raw,
                 CUSPARSE_OPERATION_NON_TRANSPOSE,
                 &alpha,
@@ -289,11 +291,24 @@ namespace polysolve::linear
                 y_desc.raw,
                 CUDA_R_64F,
                 CUSPARSE_SPMV_ALG_DEFAULT,
-                spmv_workspace_->data());
+                spmv_workspace_->data()));
         }
 
         void factorize(const StiffnessMatrix &A)
         {
+            // A failed factorization must not leave the previous one (or a mix of both) usable.
+            dim_ = 0;
+
+            // Checked here because a reused partition skips the checks of BSRAdjacency.
+            if (block_dim_ < 1 || block_dim_ > 3)
+            {
+                throw std::runtime_error("[MAS] MAS only supports block size 1, 2, or 3.");
+            }
+            if (A.rows() <= 0 || A.rows() != A.cols() || A.nonZeros() == 0)
+            {
+                throw std::runtime_error("[MAS] Factorization failed due to invalid A");
+            }
+
             CudaRuntime rt{*default_stream_, default_mem_pool_->as_ref()};
             auto total_begin = clock::now();
             int block_n = div_round_up(A.rows(), block_dim_);
@@ -333,7 +348,6 @@ namespace polysolve::linear
             SPDLOG_TRACE("[MAS] [factorize_permuted_bsr] [{:.6f}]", elapsed_seconds(phase_begin));
 
             BSRView view = A_.view();
-            dim_ = A.rows();
             permuted_dim_ = view.block_dim * view.dim;
 
             // Initialize MAS.
@@ -374,11 +388,15 @@ namespace polysolve::linear
             rt.stream.sync();
             SPDLOG_TRACE("[MAS] [factorize_cusparse] [{:.6f}]", elapsed_seconds(phase_begin));
             SPDLOG_TRACE("[MAS] [factorize_total] [{:.6f}]", elapsed_seconds(total_begin));
+
+            dim_ = A.rows();
         }
 
         void solve(const Eigen::Ref<const Eigen::VectorXd> b, Eigen::Ref<Eigen::VectorXd> x)
         {
             status_ = MASSolverStatus::Running;
+            iterations_ = 0;
+            residual_norm_ = 0;
 
             if (b.size() != x.size() || !check_buffer_size(b.size()))
             {
@@ -395,12 +413,18 @@ namespace polysolve::linear
                 rt.stream, ctd::span<double>(r_->data() + dim_, permuted_dim_ - dim_), 0);
             permute_vector(*r_, *b_, *d_inv_permutation_, A_.view().block_dim, rt);
 
-            // The solver sometimes fails to converge if we use input x as initial value.
-            // Maybe the caller does not initialize x properly?
-            // Set initial x to zero to work around this issue for now.
-            cu::fill_bytes(rt.stream, *x_, 0);
+            // Apply the same original-to-partitioned permutation as the RHS,
+            // with zero values for any padded components of the trailing block.
+            cu::copy_bytes(
+                rt.stream,
+                ctd::span<const double>(x.data(), dim_),
+                ctd::span<double>(r_->data(), dim_));
+            cu::fill_bytes(
+                rt.stream, ctd::span<double>(r_->data() + dim_, permuted_dim_ - dim_), 0);
+            permute_vector(*r_, *x_, *d_inv_permutation_, A_.view().block_dim, rt);
 
-            pcg_solve(rt);
+            // For b = 0 the relative tolerance is 0, but the zero guess is the solution.
+            pcg_solve(rt, x.allFinite() && (b.array() != 0).any());
 
             permute_vector(*x_, *r_, *d_permutation_, A_.view().block_dim, rt);
 
@@ -431,7 +455,7 @@ namespace polysolve::linear
 
             if (view.rows.size() != (view.dim + 1)
                 || view.cols.size() != view.non_zeros
-                || view.vals.size() != block_size * view.non_zeros)
+                || view.vals.size() != size_t(block_size) * view.non_zeros)
             {
                 return false;
             }
@@ -469,8 +493,22 @@ namespace polysolve::linear
         }
 
         /// https://www.cs.cmu.edu/~quake-papers/painless-conjugate-gradient.pdf
-        void pcg_solve(CudaRuntime rt)
+        void pcg_solve(CudaRuntime rt, bool use_initial_guess)
         {
+            if (!use_initial_guess)
+                cu::fill_bytes(rt.stream, *x_, 0);
+
+            // The relative tolerance is with respect to the right-hand side, not to the residual
+            // of the initial guess, which can be arbitrarily larger (or smaller).
+            if (use_preconditioned_residual_norm_)
+            {
+                apply_preconditioner(*b_, *z_, rt);
+                inner_product(*b_, *z_, *scalar_rr_, rt);
+            }
+            else
+                inner_product(*b_, *b_, *scalar_rr_, rt);
+            const double reference_squared_norm = device2host(scalar_rr_->data(), rt);
+
             // Compute initial residual r = b-Ax.
             spmv(*x_, *r_, rt);
             axpby(1.0, nullptr, -1.0, nullptr, *b_, *r_, rt);
@@ -483,7 +521,7 @@ namespace polysolve::linear
             // Compute rz = r^T M^-1 r.
             inner_product(*r_, *z_, *scalar_rz_, rt);
             const double rz0 = device2host(scalar_rz_->data(), rt);
-            if (ctd::isnan(rz0) || !ctd::isfinite(rz0))
+            if (!ctd::isfinite(rz0) || rz0 < 0)
             {
                 throw std::runtime_error("[MAS] Invalid initial residual.");
             }
@@ -496,6 +534,32 @@ namespace polysolve::linear
                 rr0 = device2host(scalar_rr_->data(), rt);
             }
 
+            const double initial_squared_norm = use_preconditioned_residual_norm_ ? rz0 : rr0;
+            const auto check_convergence = [&](double squared_norm)
+            {
+                if (!ctd::isfinite(squared_norm) || squared_norm < 0)
+                {
+                    residual_norm_ = ctd::numeric_limits<double>::quiet_NaN();
+                    throw std::runtime_error("[MAS] Invalid residual during PCG.");
+                }
+                residual_norm_ = ctd::sqrt(squared_norm);
+                if (squared_norm <= abs_tol_ * abs_tol_)
+                {
+                    status_ = MASSolverStatus::ReachAbsoluteTolerance;
+                    return true;
+                }
+                if (squared_norm <= rel_tol_ * rel_tol_ * reference_squared_norm)
+                {
+                    status_ = MASSolverStatus::ReachRelativeTolerance;
+                    return true;
+                }
+                return false;
+            };
+
+            // This also initializes diagnostics for a zero iteration budget.
+            if (check_convergence(initial_squared_norm))
+                return;
+
             // debug logging
             auto iter_window_begin = clock::now();
             for (int k = 1; k <= max_iter_; ++k)
@@ -506,11 +570,13 @@ namespace polysolve::linear
                 inner_product(*p_, *Ap_, *scalar_pAp_, rt);
                 // Compute alpha = (r M^-1 r) / (p^T A p).
                 scalar_division(*scalar_rz_, *scalar_pAp_, *scalar_alpha_, rt);
-                // Compute x = x + alpha A p.
+                // Compute x = x + alpha p.
                 axpby(1.0, scalar_alpha_->data(), 1.0, nullptr, *p_, *x_, rt);
 
+                const bool check_this_iteration = k % 10 == 0 || k == max_iter_;
                 // Compute residual b-Ax directly.
-                if (k % true_residual_period_ == 0)
+                // Always use the true residual when making a stopping decision.
+                if (k % true_residual_period_ == 0 || check_this_iteration)
                 {
                     spmv(*x_, *r_, rt);
                     axpby(1.0, nullptr, -1.0, nullptr, *b_, *r_, rt);
@@ -532,33 +598,16 @@ namespace polysolve::linear
                 iterations_ = k;
                 bool converged = false;
 
-                // Check convergence every 10 iterations.
-                if (k % 10 == 0)
+                // Retain the normal check cadence, but also check the final
+                // iterate for budgets which are not multiples of ten.
+                if (check_this_iteration)
                 {
                     if (use_preconditioned_residual_norm_)
-                    {
-                        double rz_new = device2host(scalar_rz_->data(), rt);
-                        residual_norm_ = ctd::sqrt(rz_new);
-                        if (rz_new <= rel_tol_ * rel_tol_ * rz0 || rz_new <= abs_tol_ * abs_tol_)
-                        {
-                            status_ = (rz_new <= abs_tol_ * abs_tol_)
-                                          ? MASSolverStatus::ReachAbsoluteTolerance
-                                          : MASSolverStatus::ReachRelativeTolerance;
-                            converged = true;
-                        }
-                    }
+                        converged = check_convergence(device2host(scalar_rz_->data(), rt));
                     else
                     {
                         inner_product(*r_, *r_, *scalar_rr_, rt);
-                        double rr = device2host(scalar_rr_->data(), rt);
-                        residual_norm_ = ctd::sqrt(rr);
-                        if (rr <= rel_tol_ * rel_tol_ * rr0 || rr <= abs_tol_ * abs_tol_)
-                        {
-                            status_ = (rr <= abs_tol_ * abs_tol_)
-                                          ? MASSolverStatus::ReachAbsoluteTolerance
-                                          : MASSolverStatus::ReachRelativeTolerance;
-                            converged = true;
-                        }
+                        converged = check_convergence(device2host(scalar_rr_->data(), rt));
                     }
                 }
 
@@ -585,7 +634,7 @@ namespace polysolve::linear
                 axpby(1.0, nullptr, 1.0, scalar_beta_->data(), *z_, *p_, rt);
             }
 
-            if (iterations_ == max_iter_)
+            if (status_ == MASSolverStatus::Running)
             {
                 status_ = MASSolverStatus::ReachMaxIterations;
             }

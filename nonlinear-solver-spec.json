@@ -51,7 +51,7 @@
         "default": 0,
         "type": "float",
         "min": 0,
-        "doc": "Stopping criterion: minimal change of the variables x for the iterations to continue. Computed as the L2 norm of x divide by the time step."
+        "doc": "Stopping criterion: norm of the unscaled update direction, computed by Problem::step_norm before line-search scaling."
     },
     {
         "pointer": "/rel_x_delta_tol",
@@ -72,7 +72,7 @@
         "default": 0,
         "type": "float",
         "min": 0,
-        "doc": "Stopping criterion: minimal change of energy (as estimated by Newton decrement) for the iterations to continue."
+        "doc": "Stopping criterion: half the quadratic form d^T H d for the unscaled update direction d. Newton strategies use their projected/regularized Hessian; other strategies use the objective Hessian. Zero disables this criterion."
     },
     {
         "pointer": "/grad_norm_tol",
@@ -674,7 +674,7 @@
         "pointer": "/line_search/Armijo/c",
         "default": 1e-4,
         "type": "float",
-        "min_value": 0,
+        "min": 0,
         "doc": "Armijo c parameter."
     },
     {
@@ -690,7 +690,7 @@
         "pointer": "/line_search/RobustArmijo/delta_relative_tolerance",
         "default": 0.1,
         "type": "float",
-        "min_value": 0,
+        "min": 0,
         "doc": "Relative tolerance on E to switch to approximate."
     },
     {
@@ -698,7 +698,8 @@
         "type": "object",
         "optional": [
             "bounds",
-            "max_change"
+            "max_change",
+            "constraint_tol"
         ],
         "default": null
     },
@@ -722,6 +723,13 @@
         "pointer": "/box_constraints/bounds/*",
         "type": "float",
         "doc": "Box constraint values on optimization variables."
+    },
+    {
+        "pointer": "/box_constraints/constraint_tol",
+        "default": 1e-8,
+        "type": "float",
+        "min": 0,
+        "doc": "Maximum allowed box and general inequality violation when declaring convergence. MMA gradient criteria measure the projected gradient of the Lagrangian, and the complementarity violation where it exceeds both this tolerance and the accuracy of the dual solver."
     },
     {
         "pointer": "/box_constraints/max_change",

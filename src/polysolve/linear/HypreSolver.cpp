@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <stdexcept>
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -297,7 +298,7 @@ namespace polysolve::linear
 
     void HypreSolver::factorize(const StiffnessMatrix &Ain)
     {
-        assert(precond_num_ > 0);
+        assert(precond_num_ >= 0);
         assert(Ain.rows() == Ain.cols());
 
         destroy_matrix();
@@ -371,8 +372,10 @@ namespace polysolve::linear
             });
             return;
         }
-#endif
+        mpi_utils::RankTeam::run_alone([&fn] { fn(0); });
+#else
         fn(0);
+#endif
     }
 
     void HypreSolver::factorize_rank(const StiffnessMatrix &Ain, const int rank)
@@ -429,6 +432,7 @@ namespace polysolve::linear
         assert(!rank_matrices_.empty());
         assert(result.size() == rhs.size());
         assert(rhs.size() == rank_matrices_.back().iupper + 1);
+        check_block_mapping(block_mapping_, dimension_, rhs.size());
 
         on_each_rank([&](const int rank) { solve_rank(rhs.data(), result.data(), rank); });
     }
@@ -462,50 +466,86 @@ namespace polysolve::linear
         HYPRE_PCGSetLogging(solver, 1); /* needed to get run info later */
 
         /* Now set up the AMG preconditioner and specify any parameters */
-        HYPRE_BoomerAMGCreate(&precond);
-        if (on_gpu_)
-        {
-            HypreBoomerAMG_SetGPUOptions(precond);
-        }
-        else
-        {
-            HypreBoomerAMG_SetDefaultOptions(precond);
-        }
-
-        if (dimension_ > 1)
-        {
-            HypreBoomerAMG_SetElasticityOptions(precond, dimension_, theta, nodal_coarsening && !on_gpu_);
-
-            if (block_mapping_.size() > 0)
+        const auto setup_and_solve = [&](const bool robust_smoother) {
+            HYPRE_BoomerAMGCreate(&precond);
+            if (on_gpu_)
             {
-                // This rank's slice of the global mapping. HYPRE takes ownership
-                // of the array and frees it with the AMG preconditioner, so it is
-                // allocated with HYPRE's own allocator, in the memory the matrix
-                // lives in.
-                const HYPRE_MemoryLocation location = on_gpu_ ? HYPRE_MEMORY_DEVICE : HYPRE_MEMORY_HOST;
-                std::vector<HYPRE_Int> local_dof_func(local_rows);
-                for (HYPRE_Int i = 0; i < local_rows; ++i)
+                HypreBoomerAMG_SetGPUOptions(precond);
+            }
+            else
+            {
+                HypreBoomerAMG_SetDefaultOptions(precond);
+            }
+            HYPRE_BoomerAMGSetStrongThreshold(precond, theta);
+            // Apply the requested number of V-cycles after the CPU/GPU defaults.
+            HYPRE_BoomerAMGSetMaxIter(precond, pre_max_iter_);
+
+            if (dimension_ > 1)
+            {
+                HypreBoomerAMG_SetElasticityOptions(precond, dimension_, theta, nodal_coarsening && !on_gpu_);
+
+                if (block_mapping_.size() > 0)
                 {
-                    local_dof_func[i] = block_mapping_[m.ilower + i];
+                    // This rank's slice of the global mapping. HYPRE takes ownership
+                    // of the array and frees it with the AMG preconditioner, so it is
+                    // allocated with HYPRE's own allocator, in the memory the matrix
+                    // lives in.
+                    const HYPRE_MemoryLocation location = on_gpu_ ? HYPRE_MEMORY_DEVICE : HYPRE_MEMORY_HOST;
+                    std::vector<HYPRE_Int> local_dof_func(local_rows);
+                    for (HYPRE_Int i = 0; i < local_rows; ++i)
+                    {
+                        local_dof_func[i] = block_mapping_[m.ilower + i];
+                    }
+                    HYPRE_Int *dof_func = hypre_CTAlloc(HYPRE_Int, local_rows, location);
+                    hypre_TMemcpy(dof_func, local_dof_func.data(), HYPRE_Int, local_rows, location, HYPRE_MEMORY_HOST);
+                    HYPRE_BoomerAMGSetDofFunc(precond, dof_func);
                 }
-                HYPRE_Int *dof_func = hypre_CTAlloc(HYPRE_Int, local_rows, location);
-                hypre_TMemcpy(dof_func, local_dof_func.data(), HYPRE_Int, local_rows, location, HYPRE_MEMORY_HOST);
-                HYPRE_BoomerAMGSetDofFunc(precond, dof_func);
+            }
+
+            if (robust_smoother)
+            {
+                HYPRE_BoomerAMGSetRelaxType(precond, 18); // l1-Jacobi
+            }
+
+            /* Set the PCG preconditioner */
+            HYPRE_PCGSetPrecond(solver, (HYPRE_PtrToSolverFcn)HYPRE_BoomerAMGSolve, (HYPRE_PtrToSolverFcn)HYPRE_BoomerAMGSetup, precond);
+
+            /* Now setup and solve! */
+            HYPRE_ParCSRPCGSetup(solver, m.parcsr_A, par_b, par_x);
+            HYPRE_ParCSRPCGSolve(solver, m.parcsr_A, par_b, par_x);
+        };
+        setup_and_solve(false);
+
+        if (rank_matrices_.size() > 1)
+        {
+            // The l1-Gauss-Seidel smoother is Gauss-Seidel within a rank only. With many ranks the
+            // preconditioner can lose definiteness, and PCG then stops far from the solution before
+            // max_iter_. l1-Jacobi does not depend on the ranks; it is slower, so only a fallback.
+            HYPRE_Int iterations;
+            HYPRE_Real residual;
+            HYPRE_PCGGetNumIterations(solver, &iterations);
+            HYPRE_PCGGetFinalRelativeResidualNorm(solver, &residual);
+            if (std::isfinite(residual) && residual > conv_tol_ && iterations < max_iter_)
+            {
+                HYPRE_ClearAllErrors();
+                HYPRE_BoomerAMGDestroy(precond);
+                HYPRE_IJVectorSetValues(ij_x, local_rows, nullptr, x + m.ilower);
+                HYPRE_IJVectorAssemble(ij_x);
+                setup_and_solve(true);
             }
         }
 
-        /* Set the PCG preconditioner */
-        HYPRE_PCGSetPrecond(solver, (HYPRE_PtrToSolverFcn)HYPRE_BoomerAMGSolve, (HYPRE_PtrToSolverFcn)HYPRE_BoomerAMGSetup, precond);
-
-        /* Now setup and solve! */
-        HYPRE_ParCSRPCGSetup(solver, m.parcsr_A, par_b, par_x);
-        HYPRE_ParCSRPCGSolve(solver, m.parcsr_A, par_b, par_x);
-
         /* Run info - needed logging turned on. The same on every rank. */
+        // The residual PCG updates drifts from b - Ax, and is not set at all when PCG
+        // rejects NaN or inf input, so the reported one is computed from the solution.
+        HYPRE_Real b_prod, r_prod;
+        HYPRE_ParVectorInnerProd(par_b, par_b, &b_prod);
+        HYPRE_ParCSRMatrixMatvec(-1.0, m.parcsr_A, par_x, 1.0, par_b);
+        HYPRE_ParVectorInnerProd(par_b, par_b, &r_prod);
         if (rank == 0)
         {
             HYPRE_PCGGetNumIterations(solver, &num_iterations);
-            HYPRE_PCGGetFinalRelativeResidualNorm(solver, &final_res_norm);
+            final_res_norm = b_prod == 0 ? std::sqrt(r_prod) : std::sqrt(r_prod / b_prod);
         }
 
         /* Destroy solver and preconditioner */

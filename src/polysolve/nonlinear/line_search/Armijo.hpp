@@ -15,6 +15,11 @@ namespace polysolve::nonlinear::line_search
 
         virtual std::string name() const override { return "Armijo"; }
 
+        double compute_descent_step_size(
+            const TVector &x, const TVector &delta_x, Problem &objFunc,
+            bool use_grad_norm, double old_energy, const TVector &old_grad,
+            double starting_step_size) override;
+
     protected:
         virtual void init_compute_descent_step_size(
             const TVector &delta_x,

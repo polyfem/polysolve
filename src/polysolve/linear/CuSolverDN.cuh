@@ -9,6 +9,7 @@
 #include <cusolverDn.h>
 
 #include <vector>
+#include <type_traits>
 
 ////////////////////////////////////////////////////////////////////////////////
 //
@@ -48,31 +49,36 @@ namespace polysolve::linear
         virtual void solve(const Ref<const VectorXd> b, Ref<VectorXd> x) override;
 
         // Name of the solver type (for debugging purposes)
-        virtual std::string name() const override { return "cuSolverDN"; }
+        virtual std::string name() const override { return std::is_same_v<T, float> ? "cuSolverDN_float" : "cuSolverDN"; }
 
     protected:
         void init();
 
     private:
-        cusolverDnHandle_t cuHandle;
-        cusolverDnParams_t cuParams;
-        cudaStream_t stream;
+        cusolverDnHandle_t cuHandle = nullptr;
+        cusolverDnParams_t cuParams = nullptr;
+        cudaStream_t stream = nullptr;
 
         // device copies
-        bool d_A_alloc = false;
-        T *d_A;
-        bool d_b_alloc = false;
-        T *d_b;
-        int64_t *d_Ipiv;
+        T *d_A = nullptr;
+        T *d_b = nullptr;
+        int64_t *d_Ipiv = nullptr;
+        size_t matrix_capacity = 0;
+        size_t rhs_capacity = 0;
+        size_t pivot_capacity = 0;
 
         // device work buffers
         size_t d_lwork = 0;     // size of workspace
-        void *d_work = nullptr; // device workspace for getrf
+        unsigned char *d_work = nullptr; // device workspace for getrf
+        size_t device_work_capacity = 0;
         size_t h_lwork = 0;     // size of workspace
-        void *h_work = nullptr; // host workspace for getrf
+        std::vector<unsigned char> h_work; // CPU workspace, sized in bytes
         int *d_info = nullptr;  // error info
 
-        int numrows;
+        int numrows = 0;
+        bool factorized = false;
+        int numerical_info = 0;
+        std::string solver_status = "NotFactorized";
     };
 
 } // namespace polysolve::linear

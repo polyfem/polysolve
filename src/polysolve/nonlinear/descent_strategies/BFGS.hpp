@@ -20,7 +20,8 @@ namespace polysolve::nonlinear
              const json &linear_solver_params,
              const double characteristic_length,
              spdlog::logger &logger,
-             const int dimension = 1);
+             const int dimension = 1,
+             const bool strict_validation = true);
 
         std::string name() const override { return "BFGS"; }
 

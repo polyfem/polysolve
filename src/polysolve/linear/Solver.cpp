@@ -20,6 +20,11 @@
 #endif
 #ifdef POLYSOLVE_WITH_UMFPACK
 #include <Eigen/UmfPackSupport>
+namespace polysolve::linear::detail
+{
+    template <typename MatrixType>
+    struct keeps_matrix_reference<Eigen::UmfPackLU<MatrixType>> : std::true_type {};
+} // namespace polysolve::linear::detail
 #endif
 #ifdef POLYSOLVE_WITH_SPQR
 #include <Eigen/SPQRSupport>
@@ -100,6 +105,17 @@ namespace polysolve::linear
                 rules[i]["options"] = available_preconds();
             }
         }
+    }
+
+    void Solver::check_block_mapping(const Eigen::VectorXi &block_mapping, const int block_size, const Eigen::Index rows)
+    {
+        if (block_size <= 1 || block_mapping.size() == 0)
+            return; // not used
+        if (block_mapping.size() != rows)
+            throw std::invalid_argument("The block mapping has " + std::to_string(block_mapping.size())
+                                        + " entries, but the matrix has " + std::to_string(rows) + " rows");
+        if (block_mapping.minCoeff() < 0 || block_mapping.maxCoeff() >= block_size)
+            throw std::invalid_argument("The block mapping has entries outside of [0, " + std::to_string(block_size) + ")");
     }
 
     void Solver::select_valid_solver(json &params, spdlog::logger &logger)
@@ -273,6 +289,22 @@ namespace polysolve::linear
         // This alias fills in the default ordering explicitly.
         template <typename MatrixType>
         using SparseQRWithDefaultOrdering = Eigen::SparseQR<MatrixType, Eigen::COLAMDOrdering<typename MatrixType::StorageIndex>>;
+
+        // MINRES needs a positive definite preconditioner, and it is meant for indefinite
+        // matrices, whose diagonal can be negative: use its absolute value.
+        struct AbsDiagonalPreconditioner : public Eigen::DiagonalPreconditioner<double>
+        {
+            template <typename MatType>
+            AbsDiagonalPreconditioner &factorize(const MatType &mat)
+            {
+                Eigen::DiagonalPreconditioner<double>::factorize(mat);
+                m_invdiag = m_invdiag.cwiseAbs();
+                return *this;
+            }
+
+            template <typename MatType>
+            AbsDiagonalPreconditioner &compute(const MatType &mat) { return factorize(mat); }
+        };
 
         template <template <class, class> class SparseSolver, typename Precond>
         struct MakeSolver
@@ -458,7 +490,9 @@ namespace polysolve::linear
         }
         else if (solver == "Eigen::LeastSquaresConjugateGradient")
         {
-            return PrecondHelper<BiCGSTAB, LeastSquareDiagonalPreconditioner<double>>::create(precond, "Eigen::LeastSquaresConjugateGradient");
+            // It iterates on A^T A: the diagonal of A (the default of the json interface) is not a valid preconditioner.
+            return PrecondHelper<LeastSquaresConjugateGradient, LeastSquareDiagonalPreconditioner<double>>::create(
+                precond == "Eigen::DiagonalPreconditioner" ? "" : precond, "Eigen::LeastSquaresConjugateGradient");
         }
         else if (solver == "Eigen::DGMRES")
         {
@@ -481,7 +515,8 @@ namespace polysolve::linear
         }
         else if (solver == "Eigen::MINRES")
         {
-            return PrecondHelperSym<MINRES>::create(precond, "Eigen::MINRES");
+            return PrecondHelperSym<MINRES, AbsDiagonalPreconditioner>::create(
+                precond == "Eigen::DiagonalPreconditioner" ? "" : precond, "Eigen::MINRES");
 #endif
         }
         else if (solver == "SaddlePointSolver")
@@ -607,6 +642,7 @@ namespace polysolve::linear
             "Eigen::GMRES",
             "Eigen::MINRES",
 #endif
+            "SaddlePointSolver",
             "Eigen::PartialPivLU",
             "Eigen::FullPivLU",
             "Eigen::HouseholderQR",
@@ -632,7 +668,11 @@ namespace polysolve::linear
 #ifdef POLYSOLVE_WITH_HYPRE
         return "Hypre";
 #else
+#ifdef POLYSOLVE_LARGE_INDEX
+        return "Eigen::SparseLU"; // Eigen's iterative solvers are not available
+#else
         return "Eigen::BiCGSTAB";
+#endif
 #endif
 #endif
 #endif

@@ -75,7 +75,7 @@ endif()
 ################################################################################
 
 include(FindPackageHandleStandardArgs)
-find_package_handle_standard_args(SUPERLU DEFAULT_MSG
+find_package_handle_standard_args(SuperLU DEFAULT_MSG
                                   SUPERLU_INCLUDES SUPERLU_LIBRARIES SUPERLU_DEFINES)
 
 mark_as_advanced(SUPERLU_INCLUDES SUPERLU_LIBRARIES SUPERLU_DEFINES)

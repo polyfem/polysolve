@@ -7,7 +7,12 @@ set(test_sources
 	test_linear_solver.cpp
 	test_nonlinear_solver.cpp
 	test_json.cpp
+	test_audit_regressions.cpp
+	test_reaudit_json.cpp
 )
+if(POLYSOLVE_WITH_CUDA)
+	list(APPEND test_sources test_gpu_audit.cpp test_gpu_review.cpp)
+endif()
 if(POLYSOLVE_WITH_MIXED_INTEGER)
 	list(APPEND test_sources test_mixed_integer_solver.cpp)
 endif()
@@ -21,6 +26,7 @@ include(catch2)
 target_link_libraries(unit_tests PUBLIC Catch2::Catch2)
 
 target_link_libraries(unit_tests PUBLIC polysolve::polysolve)
+target_link_libraries(unit_tests PRIVATE LBFGSpp::LBFGSpp)
 if(POLYSOLVE_WITH_MIXED_INTEGER)
 	target_link_libraries(unit_tests PUBLIC polysolve::mixed_integer)
 endif()

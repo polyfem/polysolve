@@ -98,6 +98,9 @@ namespace polysolve::linear
         // Set solver parameters
         virtual void set_parameters(const json &params) override;
 
+        // Through set_parameters, so that every rank gets the same tolerance
+        virtual void set_tolerance(const double tol) override { set_parameters({{"CPUHybrid", {{"relative_tolerance", tol}}}}); }
+
         // Set block size for multigrid solvers
         virtual void set_block_size(int block_size) override;
 
@@ -163,8 +166,8 @@ namespace polysolve::linear
         std::string subdomain_factorization = "llt";
 
         // solve information
-        HYPRE_Int num_iterations;
-        HYPRE_Complex final_res_norm;
+        HYPRE_Int num_iterations = 0;
+        HYPRE_Complex final_res_norm = 0;
 
     private:
         bool has_matrix_ = false;

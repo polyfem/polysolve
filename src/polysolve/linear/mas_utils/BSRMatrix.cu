@@ -181,7 +181,7 @@ namespace polysolve::linear::mas
             int begin = payload_offsets[bid];
             int end = payload_offsets[bid + 1];
             int block_size = block_dim * block_dim;
-            int base = bid * block_size;
+            size_t base = size_t(bid) * block_size;
             for (int i = begin; i < end; ++i)
             {
                 uint64_t payload = payloads[i];
@@ -412,7 +412,7 @@ namespace polysolve::linear::mas
             // Fill cols and vals.
             out_cols = safe_alloc<int>(nnz_blocks, rt, "MAS permuted_bsr outputs");
             out_vals =
-                safe_alloc<double>(nnz_blocks * block_dim * block_dim, 0.0, rt, "MAS permuted_bsr outputs");
+                safe_alloc<double>(size_t(nnz_blocks) * block_dim * block_dim, 0.0, rt, "MAS permuted_bsr outputs");
             fill_bsr_cols_vals<<<div_round_up(nnz_blocks, 128), 128, 0, rt.stream.get()>>>(
                 block_dim,
                 ctd::span<const uint64_t>(unique_keys->data(), nnz_blocks),

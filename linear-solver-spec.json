@@ -18,7 +18,8 @@
             "AMGCL",
             "MAS",
             "CPUHybrid",
-            "GPUHybrid"
+            "GPUHybrid",
+            "SaddlePointSolver"
         ],
         "doc": "Settings for the linear solver."
     },
@@ -54,7 +55,8 @@
             "Eigen::MINRES",
             "MAS",
             "CPUHybrid",
-            "GPUHybrid"
+            "GPUHybrid",
+            "SaddlePointSolver"
         ]
     },
     {
@@ -152,7 +154,7 @@
             "interp_rbms",
             "use_gpu"
         ],
-        "doc": "Settings for the Hypre solver. On the CPU, when built with MPI, the rows are split across the nano-mpi ranks (threads of this process); NANOMPI_NUM_RANKS sets how many, and the default is the number of cores."
+        "doc": "Settings for the Hypre solver. On the CPU, when built with MPI, the rows are split across the nano-mpi ranks (threads of this process); NANOMPI_NUM_RANKS sets how many (at most 96), and the default is the number of cores."
     },
     {
         "pointer": "/AMGCL",
@@ -244,12 +246,7 @@
             1,
             2,
             -2,
-            3,
-            4,
-            -4,
-            6,
-            11,
-            13
+            11
         ],
         "doc": "Matrix type."
     },
@@ -728,5 +725,29 @@
         "default": false,
         "type": "bool",
         "doc": "Apply subspace correction additively. "
+    },
+    {
+        "pointer": "/SaddlePointSolver",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "max_iter",
+            "tolerance"
+        ],
+        "doc": "Settings for the saddle point solver, for symmetric systems [A B; B^T C] with A positive definite. The size of A is the precond_num given to analyze_pattern."
+    },
+    {
+        "pointer": "/SaddlePointSolver/max_iter",
+        "default": 50,
+        "type": "int",
+        "min": 1,
+        "doc": "Maximum number of iterations."
+    },
+    {
+        "pointer": "/SaddlePointSolver/tolerance",
+        "default": 1e-8,
+        "type": "float",
+        "min": 0,
+        "doc": "Stop when the norm of the residual is below this (absolute)."
     }
 ]

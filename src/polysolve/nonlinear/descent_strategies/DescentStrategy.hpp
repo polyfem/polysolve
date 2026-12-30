@@ -27,6 +27,10 @@ namespace polysolve::nonlinear
         virtual std::string name() const = 0;
 
         virtual void reset(const int ndof) {}
+        /// Start a new accepted iterate after post_step has updated the model.
+        /// Retries at the same iterate do not call this: numerical model data
+        /// may be shared by retries, but must not outlive an accepted step.
+        virtual void begin_iteration() {}
         virtual void reset_times() {}
 
         /// @brief Update solver info after finding descent direction

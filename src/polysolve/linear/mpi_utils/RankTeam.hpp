@@ -45,6 +45,11 @@ namespace polysolve::linear::mpi_utils
         // True on the thread that started the live team (rank 0).
         static bool is_driver();
 
+        // Runs fn on the calling thread alone, on MPI_COMM_SELF. No team is started
+        // or stopped meanwhile: nano-mpi frees and rebuilds the state every
+        // communicator uses, MPI_COMM_SELF included, when it does either.
+        static void run_alone(const std::function<void()> &fn);
+
         // Number of ranks in the live team, or 1 when there is none.
         static int size();
     };

@@ -1,4 +1,5 @@
 #include "NoLineSearch.hpp"
+#include <polysolve/Utils.hpp>
 
 namespace polysolve::nonlinear::line_search
 {
@@ -16,7 +17,8 @@ namespace polysolve::nonlinear::line_search
         const TVector &,
         const double starting_step_size)
     {
-        objFunc.solution_changed(x + delta_x * starting_step_size);
+        step_along(x, starting_step_size, delta_x, m_trial_x);
+        change_solution(objFunc, m_trial_x);
         return starting_step_size;
     }
 } // namespace polysolve::nonlinear::line_search

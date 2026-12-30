@@ -19,6 +19,8 @@ namespace polysolve::mixed_integer
 {
     std::int64_t NearestRounding::propose(int, const double value)
     {
+        if (!(std::abs(value) < 9223372036854775808.)) // 2^63; also rejects NaN
+            throw std::range_error("[mixed_integer] cannot round " + std::to_string(value) + " to a 64-bit integer");
         return std::llround(value);
     }
 
@@ -111,7 +113,7 @@ namespace polysolve::mixed_integer
         json linear_params = linear_solver_params.is_null() ? json::object() : linear_solver_params;
         if (!linear_params.is_object())
             log_and_throw_error(logger, "[mixed_integer] the linear solver parameters must be an object, not {}", linear_params.dump());
-        if (!linear_params.contains("solver")
+        if (!linear_params.contains("solver") || linear_params["solver"].is_null()
             || (linear_params["solver"].is_string() && linear_params["solver"].get<std::string>().empty()))
             linear_params["solver"] = default_linear_solver();
         m_linear_solver = linear::Solver::create(linear_params, logger, strict_validation);
@@ -152,10 +154,17 @@ namespace polysolve::mixed_integer
                 "[mixed_integer] integer variable index out of range [0, " + std::to_string(n) + ")");
         const size_t num_integers = free_integers.size();
 
+        // The tolerances of the iterative levels are relative to the largest entry of the right-hand
+        // side or, for a zero one, to the largest change that moving a variable by 1 makes to its equation.
+        m_residual_scale = max_abs(b);
+        if (m_residual_scale == 0)
+            for (int i = 0; i < n; ++i)
+                m_residual_scale = std::max(m_residual_scale, std::abs(system.diagonal(i)));
+
         NearestRounding nearest;
         RoundingPolicy &rounding_policy = policy ? *policy : nearest;
 
-        if (x.size() != n)
+        if (x.size() != n || !x.allFinite())
             x.setZero(n);
         m_in_queue.assign(size_t(n), 0);
 
@@ -307,6 +316,10 @@ namespace polysolve::mixed_integer
                 ++m_local_updates;
                 return;
             }
+            // It can overflow on a matrix that is not positive definite: do not warm start the
+            // next levels from there. The fixed variables are finite.
+            if (!x.allFinite())
+                x = x.unaryExpr([](const double v) { return std::isfinite(v) ? v : 0.; }).eval();
         }
 
         if (m_cg_max_iterations > 0)
@@ -345,7 +358,7 @@ namespace polysolve::mixed_integer
             push(k);
 
         long iterations = 0;
-        bool positive_diagonal = true;
+        bool positive_diagonal = true, diverged = false;
         while (!queue.empty() && iterations < m_local_max_iterations)
         {
             ++iterations;
@@ -354,7 +367,12 @@ namespace polysolve::mixed_integer
             m_in_queue[k] = 0;
 
             const double e = system.residual(k, x);
-            if (std::abs(e) > m_local_tolerance)
+            if (!std::isfinite(e))
+            {
+                diverged = true;
+                break;
+            }
+            if (std::abs(e) > m_local_tolerance * m_residual_scale)
             {
                 const double diagonal = system.diagonal(k);
                 if (!(diagonal > 0))
@@ -372,7 +390,7 @@ namespace polysolve::mixed_integer
         }
         m_local_iterations += iterations;
 
-        const bool converged = positive_diagonal && queue.empty();
+        const bool converged = positive_diagonal && !diverged && queue.empty();
         for (const int k : queue)
             m_in_queue[k] = 0;
         return converged;
@@ -388,7 +406,7 @@ namespace polysolve::mixed_integer
         const int n = system.size();
 
         Eigen::VectorXd r = b - A * x;
-        if (max_abs(r) <= m_cg_tolerance)
+        if (max_abs(r) <= m_cg_tolerance * m_residual_scale)
             return true;
 
         Eigen::VectorXd inverse_diagonal(n);
@@ -415,12 +433,12 @@ namespace polysolve::mixed_integer
             r -= alpha * Ap;
             ++m_cg_iterations;
 
-            if (max_abs(r) <= m_cg_tolerance)
+            if (max_abs(r) <= m_cg_tolerance * m_residual_scale)
             {
                 // The recurrence drifts from the true residual: check it, and restart from it
                 // if it is not converged after all.
                 r = b - A * x;
-                if (max_abs(r) <= m_cg_tolerance)
+                if (max_abs(r) <= m_cg_tolerance * m_residual_scale)
                     return true;
                 z = inverse_diagonal.cwiseProduct(r);
                 p = z;
@@ -463,7 +481,8 @@ namespace polysolve::mixed_integer
         }
         json linear_info;
         m_linear_solver->get_info(linear_info);
-        if (linear_info.contains("solver_info") && linear_info["solver_info"] != "Success")
+        // "NotAvailable": a solver without a status (some dense ones, before Eigen 3.4.1)
+        if (linear_info.contains("solver_info") && linear_info["solver_info"] != "Success" && linear_info["solver_info"] != "NotAvailable")
             log_and_throw_error(
                 m_logger, "[mixed_integer] {} could not factorize the system ({}): it is singular or not positive definite",
                 m_linear_solver->name(), linear_info["solver_info"].dump());

@@ -2,6 +2,7 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 #include "AMGCL.hpp"
+#include "AMGCLParameters.hpp"
 
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -64,31 +65,13 @@ namespace polysolve::linear
             return params;
         }
 
-        void set_params(const json &params, json &out)
+        boost::property_tree::ptree property_tree(const json &params)
         {
-            if (params.contains("AMGCL"))
-            {
-                // Patch the stored params with input ones
-                if (params["AMGCL"].contains("precond"))
-                    out["precond"].merge_patch(params["AMGCL"]["precond"]);
-                if (params["AMGCL"].contains("solver"))
-                    out["solver"].merge_patch(params["AMGCL"]["solver"]);
-
-                if (out["precond"]["class"] == "schur_pressure_correction")
-                {
-                    // Initialize the u and p solvers with a tolerance that is comparable to the main solver's
-                    if (!out["precond"].contains("usolver"))
-                    {
-                        out["precond"]["usolver"] = R"({"solver": {"maxiter": 100}})"_json;
-                        out["precond"]["usolver"]["solver"]["tol"] = 10 * out["solver"]["tol"].get<double>();
-                    }
-                    if (!out["precond"].contains("usolver"))
-                    {
-                        out["precond"]["psolver"] = R"({"solver": {"maxiter": 100}})"_json;
-                        out["precond"]["psolver"]["solver"]["tol"] = 10 * out["solver"]["tol"].get<double>();
-                    }
-                }
-            }
+            std::stringstream stream;
+            stream << params;
+            boost::property_tree::ptree result;
+            boost::property_tree::read_json(stream, result);
+            return result;
         }
     } // namespace
 
@@ -107,24 +90,25 @@ namespace polysolve::linear
     {
         if (params.contains("AMGCL"))
         {
-            if (block_size_ == 2)
-            {
-                block2_solver_.set_parameters(params);
-                return;
-            }
-            else if (block_size_ == 3)
-            {
-                block3_solver_.set_parameters(params);
-                return;
-            }
-
-            set_params(params, params_);
+            // All of them, as set_tolerance does: set_block_size may still change which one is used.
+            block2_solver_.set_parameters(params);
+            block3_solver_.set_parameters(params);
+            detail::merge_amgcl_parameters(params, params_);
         }
     }
 
     void AMGCL::set_block_size(int block_size)
     {
         block_size_ = block_size;
+    }
+
+    void AMGCL::set_tolerance(const double tol)
+    {
+        params_["solver"]["tol"] = tol;
+        block2_solver_.set_tolerance(tol);
+        block3_solver_.set_tolerance(tol);
+        if (solver_)
+            solver_ = std::make_unique<IterativeSolver>(amgcl::backend::rows(preconditioner_->system_matrix()), property_tree(params_["solver"]), backend_params_);
     }
 
     void AMGCL::get_info(json &params) const
@@ -157,13 +141,15 @@ namespace polysolve::linear
             block3_solver_.factorize(Ain);
             return;
         }
-        assert(precond_num_ > 0);
+        assert(precond_num_ >= 0);
 
         int numRows = Ain.rows();
 
-        WrappedArray<StiffnessMatrix::StorageIndex> ia(Ain.outerIndexPtr(), numRows + 1);
-        WrappedArray<StiffnessMatrix::StorageIndex> ja(Ain.innerIndexPtr(), Ain.nonZeros());
-        WrappedArray<StiffnessMatrix::Scalar> a(Ain.valuePtr(), Ain.nonZeros());
+        Eigen::SparseMatrix<double, Eigen::RowMajor, StiffnessMatrix::StorageIndex> row_major = Ain;
+        row_major.makeCompressed();
+        WrappedArray<StiffnessMatrix::StorageIndex> ia(row_major.outerIndexPtr(), numRows + 1);
+        WrappedArray<StiffnessMatrix::StorageIndex> ja(row_major.innerIndexPtr(), row_major.nonZeros());
+        WrappedArray<StiffnessMatrix::Scalar> a(row_major.valuePtr(), row_major.nonZeros());
         if (params_["precond"]["class"] == "schur_pressure_correction")
         {
             std::vector<char> pmask(numRows, 0);
@@ -178,7 +164,10 @@ namespace polysolve::linear
         boost::property_tree::ptree pt_params;
         boost::property_tree::read_json(ss_params, pt_params);
         auto A = std::tie(numRows, ia, ja, a);
-        solver_ = std::make_unique<Solver>(A, pt_params);
+        auto preconditioner = std::make_unique<Preconditioner>(A, pt_params.get_child("precond"), backend_params_);
+        auto solver = std::make_unique<IterativeSolver>(numRows, pt_params.get_child("solver"), backend_params_);
+        preconditioner_ = std::move(preconditioner);
+        solver_ = std::move(solver);
         iterations_ = 0;
         residual_error_ = 0;
     }
@@ -206,7 +195,7 @@ namespace polysolve::linear
         auto x_b = Backend::copy_vector(x, backend_params_);
 
         assert(solver_ != nullptr);
-        std::tie(iterations_, residual_error_) = (*solver_)(*rhs_b, *x_b);
+        std::tie(iterations_, residual_error_) = (*solver_)(*preconditioner_, *rhs_b, *x_b);
 
         std::copy(&(*x_b)[0], &(*x_b)[0] + result.size(), result.data());
     }
@@ -230,7 +219,15 @@ namespace polysolve::linear
     template <int BLOCK_SIZE>
     void AMGCL_Block<BLOCK_SIZE>::set_parameters(const json &params)
     {
-        set_params(params, params_);
+        detail::merge_amgcl_parameters(params, params_);
+    }
+
+    template <int BLOCK_SIZE>
+    void AMGCL_Block<BLOCK_SIZE>::set_tolerance(const double tol)
+    {
+        params_["solver"]["tol"] = tol;
+        if (solver_)
+            solver_ = std::make_unique<IterativeSolver>(amgcl::backend::rows(preconditioner_->system_matrix()), property_tree(params_["solver"]), backend_params_);
     }
 
     template <int BLOCK_SIZE>
@@ -245,13 +242,15 @@ namespace polysolve::linear
     template <int BLOCK_SIZE>
     void AMGCL_Block<BLOCK_SIZE>::factorize(const StiffnessMatrix &Ain)
     {
-        assert(precond_num_ > 0);
+        assert(precond_num_ >= 0);
 
         int numRows = Ain.rows();
 
-        WrappedArray<StiffnessMatrix::StorageIndex> ia(Ain.outerIndexPtr(), numRows + 1);
-        WrappedArray<StiffnessMatrix::StorageIndex> ja(Ain.innerIndexPtr(), Ain.nonZeros());
-        WrappedArray<StiffnessMatrix::Scalar> a(Ain.valuePtr(), Ain.nonZeros());
+        Eigen::SparseMatrix<double, Eigen::RowMajor, StiffnessMatrix::StorageIndex> row_major = Ain;
+        row_major.makeCompressed();
+        WrappedArray<StiffnessMatrix::StorageIndex> ia(row_major.outerIndexPtr(), numRows + 1);
+        WrappedArray<StiffnessMatrix::StorageIndex> ja(row_major.innerIndexPtr(), row_major.nonZeros());
+        WrappedArray<StiffnessMatrix::Scalar> a(row_major.valuePtr(), row_major.nonZeros());
 
         if (params_["precond"]["class"] == "schur_pressure_correction")
         {
@@ -269,7 +268,10 @@ namespace polysolve::linear
 
         auto A = std::tie(numRows, ia, ja, a);
         auto Ab = amgcl::adapter::block_matrix<dmat_type>(A);
-        solver_ = std::make_unique<Solver>(Ab, pt_params);
+        auto preconditioner = std::make_unique<Preconditioner>(Ab, pt_params.get_child("precond"), backend_params_);
+        auto solver = std::make_unique<IterativeSolver>(amgcl::backend::rows(Ab), pt_params.get_child("solver"), backend_params_);
+        preconditioner_ = std::move(preconditioner);
+        solver_ = std::move(solver);
         iterations_ = 0;
         residual_error_ = 0;
     }
@@ -289,7 +291,7 @@ namespace polysolve::linear
         auto x_b = amgcl::backend::reinterpret_as_rhs<dmat_type>(x);
 
         assert(solver_ != nullptr);
-        std::tie(iterations_, residual_error_) = (*solver_)(rhs_b, x_b);
+        std::tie(iterations_, residual_error_) = (*solver_)(*preconditioner_, rhs_b, x_b);
         for (size_t i = 0; i < rhs.size() / BLOCK_SIZE; i++)
             for (size_t j = 0; j < BLOCK_SIZE; j++)
             {

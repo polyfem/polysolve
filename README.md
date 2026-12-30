@@ -184,7 +184,7 @@ The parameters (`mixed-integer-solver-spec.json`) and their defaults:
 - `final_full_solve`: solve again once every integer variable is fixed.
 - `full_solve_fallback`: use a full solve when the iterative levels do not converge; otherwise leave the solution as they leave it.
 - `full_solve_residual_tolerance`: a full solve whose relative residual `max|Ax - b| / max|b|` is larger fails (singular or badly conditioned system).
-- `local_gauss_seidel`, `conjugate_gradient`: the iterative levels, converged when every residual `|b_k - (Ax)_k|` is at most `tolerance`; `max_iterations` 0 disables a level. The conjugate gradient is Jacobi preconditioned.
+- `local_gauss_seidel`, `conjugate_gradient`: the iterative levels, converged when every residual `|b_k - (Ax)_k|` is at most `tolerance` times `max|b|`; `max_iterations` 0 disables a level. The conjugate gradient is Jacobi preconditioned.
 
 The defaults are the paper's orientation field settings (tolerance 1e-3, 100000 Gauss-Seidel and 50 conjugate gradient iterations). For problems where every rounding has a global effect the paper suggests no local Gauss-Seidel (`max_iterations` 0).
 
@@ -328,21 +328,23 @@ The default parameters of the AMGCL solver are:
 
 For a more details and options refer to the [AMGCL documentation](https://amgcl.readthedocs.io/en/latest/components.html).
 
+### Saddle point solver
+
+`SaddlePointSolver` is for symmetric systems `[A B; B^T C]` with `A` positive definite. The size of `A` is the second argument of `analyze_pattern`.
+
+- `max_iter`, maximum number of iterations, default `50`
+- `tolerance`, the solver stops when the norm of the residual is below it, default `1e-8`
+
 ### Pardiso
 
 `mtype`, sets the matrix type, default 11
 
-| mtype | Description                             |
-| ----- | --------------------------------------- |
-| 1     | real and structurally symmetric         |
-| 2     | real and symmetric positive definite    |
-| -2    | real and symmetric indefinite           |
-| 3     | complex and structurally symmetric      |
-| 4     | complex and Hermitian positive definite |
-| -4    | complex and Hermitian indefinite        |
-| 6     | complex and symmetric                   |
-| 11    | real and nonsymmetric                   |
-| 13    | complex and nonsymmetric                |
+| mtype | Description                          |
+| ----- | ------------------------------------ |
+| 1     | real and structurally symmetric      |
+| 2     | real and symmetric positive definite |
+| -2    | real and symmetric indefinite        |
+| 11    | real and nonsymmetric                |
 
 ## Troubleshooting
 

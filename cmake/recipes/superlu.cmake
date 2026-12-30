@@ -7,7 +7,7 @@ endif()
 message(STATUS "Third-party: creating targets 'SuperLU::SuperLU'")
 
 # We do not have a build recipe for this, so find it as a system installed library.
-find_package(SUPERLU)
+find_package(SuperLU) # finds cmake/find/FindSuperLU.cmake: the name is case-sensitive on Linux
 
 if(SUPERLU_FOUND)
     add_library(SuperLU_SuperLU INTERFACE)

@@ -70,8 +70,16 @@ public:
 
     void Reset() { iter = 0; };
 
+    const std::vector<double> &multipliers() const { return lam; }
+
+    /// Bound on |multiplier * constraint| that the last dual solve can deliver: it matches the last barrier
+    /// parameter it converged for within a factor of 2. Capped, so that a failed solve is not taken as accurate.
+    double complementarity_accuracy() const { return std::min(2 * barrier, 1e-5); }
+
 private:
     int n, m, iter;
+
+    double barrier = 1; ///< Last barrier parameter SolveDIP converged for
 
     const double xmamieps;
     const double epsimin;

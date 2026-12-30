@@ -9,6 +9,7 @@
 #endif
 
 #include <unsupported/Eigen/SparseExtra>
+#include <algorithm>
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -19,10 +20,14 @@ namespace polysolve::linear
         Eigen::Vector4d compute_spectrum(const StiffnessMatrix &mat)
         {
 #ifdef POLYSOLVE_WITH_SPECTRA
-            typedef Spectra::SparseSymMatProd<double> MatOp;
-            typedef Spectra::SparseSymShiftSolve<double> InvMatOp;
+            // The operators keep a reference to the matrix: with another index type they
+            // would keep one to a temporary converted copy (POLYSOLVE_LARGE_INDEX).
+            typedef Spectra::SparseSymMatProd<double, Eigen::Lower, Eigen::ColMajor, StiffnessMatrix::StorageIndex> MatOp;
+            typedef Spectra::SparseSymShiftSolve<double, Eigen::Lower, Eigen::ColMajor, StiffnessMatrix::StorageIndex> InvMatOp;
             Eigen::Vector4d res;
             res.setConstant(NAN);
+            if (mat.rows() < 4) // Spectra needs at least as many rows as Krylov vectors
+                return res;
 
             InvMatOp invOpt(mat);
             Spectra::SymEigsShiftSolver<double, Spectra::LARGEST_MAGN, InvMatOp> small_eig(&invOpt, 2, 4, 0);
@@ -49,7 +54,7 @@ namespace polysolve::linear
 
             return res;
 #else
-            return Eigen::Vector4d();
+            return Eigen::Vector4d::Constant(std::numeric_limits<double>::quiet_NaN());
 #endif
         }
 
@@ -71,7 +76,11 @@ namespace polysolve::linear
             // Take a guess at the number of nonzeros (this assumes uniform distribution
             // not banded or heavily diagonal)
             std::vector<Eigen::Triplet<double>> entries;
-            entries.reserve((A.nonZeros() / (am * am)) * (sm * sm));
+            if (am > 0)
+            {
+                const double fraction = double(sm) / double(am);
+                entries.reserve(static_cast<size_t>(A.nonZeros() * fraction * fraction));
+            }
 
             // Iterate over outside
             for (int k = 0; k < A.outerSize(); ++k)
@@ -113,6 +122,14 @@ namespace polysolve::linear
         // g = f - (I-N)*A*N*f
 
         int n = A.outerSize();
+        if (n == 0)
+        {
+            u.resize(0);
+            Eigen::Vector4d result = Eigen::Vector4d::Zero();
+            if (should_compute_spectrum)
+                result.setConstant(std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
         Eigen::VectorXd N(n);
         N.setZero();
         for (int i : dirichlet_nodes)
@@ -173,12 +190,12 @@ namespace polysolve::linear
                 {
                     if (skip_last_cols)
                     {
-                        if (it.row() != A.rows() - 1 && it.col() != A.cols() - 1 && fabs(it.value()) > 1e-12)
+                        if (it.row() != A.rows() - 1 && it.col() != A.cols() - 1 && it.value() != 0)
                             zero_col[it.col()] = false;
                     }
                     else
                     {
-                        if (fabs(it.value()) > 1e-12)
+                        if (it.value() != 0)
                             zero_col[it.col()] = false;
                     }
                 }
@@ -216,9 +233,14 @@ namespace polysolve::linear
             }
 
             Eigen::VectorXd us = u;
-            solver.analyze_pattern(As, precond_num);
-            solver.factorize(As);
-            solver.solve(gs, us);
+            const int reduced_precond_num = std::count_if(valid.begin(), valid.end(),
+                                                         [precond_num](int index) { return index < precond_num; });
+            if (!valid.empty()) // not every solver accepts an empty system
+            {
+                solver.analyze_pattern(As, reduced_precond_num);
+                solver.factorize(As);
+                solver.solve(gs, us);
+            }
             f = g;
 
             u.resize(A.rows());
@@ -272,6 +294,8 @@ namespace polysolve::linear
         const std::string &save_path)
     {
         int n = A.outerSize();
+        if (n == 0)
+            return;
         Eigen::VectorXd N(n);
         N.setZero();
         for (int i : dirichlet_nodes)
@@ -322,6 +346,11 @@ namespace polysolve::linear
         // pre-factorized version of dirichlet_solve
 
         int n = A.outerSize();
+        if (n == 0)
+        {
+            u.resize(0);
+            return;
+        }
         Eigen::VectorXd N(n);
         N.setZero();
         for (int i : dirichlet_nodes)

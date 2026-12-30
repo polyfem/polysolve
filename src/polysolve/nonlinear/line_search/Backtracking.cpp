@@ -27,13 +27,16 @@ namespace polysolve::nonlinear::line_search
 
         for (; step_size > current_min_step_size() && cur_iter < current_max_step_size_iter(); step_size *= step_ratio, ++cur_iter)
         {
-            m_trial_x = x + step_size * delta_x;
+            step_along(x, step_size, delta_x, m_trial_x);
             const TVector &new_x = m_trial_x;
+
+            if (!is_trial_feasible(new_x))
+                continue;
 
             try
             {
                 POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "solution changed - constraint set update in LS", constraint_set_update_time, m_logger);
-                objFunc.solution_changed(new_x);
+                change_solution(objFunc, new_x);
             }
             catch (const std::runtime_error &e)
             {
@@ -58,6 +61,7 @@ namespace polysolve::nonlinear::line_search
 
             if (criteria(delta_x, objFunc, use_grad_norm, old_energy, old_grad, new_x, new_energy, step_size))
             {
+                m_validated_step = step_size;
                 break; // found a good step size
             }
         }

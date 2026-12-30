@@ -542,3 +542,26 @@ TEST_CASE("audit-box-disabled-move-limit", "[audit][solver]")
         CHECK(lower(i) <= upper(i));
     }
 }
+
+#ifdef POLYSOLVE_WITH_AMGCL
+TEST_CASE("audit-amgcl-nonsymmetric-storage", "[audit][linear]")
+{
+    const int block_size = GENERATE(1, 2, 3);
+    const int n = 2 * block_size;
+    Matrix A = Matrix::Zero(n, n);
+    A.topLeftCorner(block_size, block_size).diagonal().setConstant(2);
+    A.bottomRightCorner(block_size, block_size).diagonal().setConstant(3);
+    A.topRightCorner(block_size, block_size).setIdentity();
+    const StiffnessMatrix sparse = A.sparseView();
+    auto solver = linear::Solver::create("AMGCL", "");
+    solver->set_block_size(block_size);
+    solver->set_parameters({{"AMGCL", {{"solver", {{"type", "bicgstab"}, {"tol", 1e-12}}}, {"precond", {{"class", "dummy"}}}}}});
+    solver->analyze_pattern(sparse, n);
+    solver->factorize(sparse);
+    const Vector b = A * Vector::Ones(n);
+    Vector x = Vector::Zero(n);
+    solver->solve(b, x);
+    CHECK((A * x - b).norm() < 1e-10);
+    CHECK((x - Vector::Ones(n)).norm() < 1e-10);
+}
+#endif

@@ -35,11 +35,8 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 //
-// WARNING:
-// The matrix is assumed to be in row-major format, since AMGCL assumes that the
-// outer index is for row. If the matrix is symmetric, you are fine, because CSR
-// and CSC are the same. If the matrix is not symmetric and you pass in a
-// column-major matrix, the solver will actually solve A^T x = b.
+// The public column-major matrix is converted to compressed row-major storage
+// before constructing AMGCL's CSR adapter, including for block solvers.
 //
 
 namespace polysolve::linear

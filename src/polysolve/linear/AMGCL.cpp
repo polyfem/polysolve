@@ -161,9 +161,11 @@ namespace polysolve::linear
 
         int numRows = Ain.rows();
 
-        WrappedArray<StiffnessMatrix::StorageIndex> ia(Ain.outerIndexPtr(), numRows + 1);
-        WrappedArray<StiffnessMatrix::StorageIndex> ja(Ain.innerIndexPtr(), Ain.nonZeros());
-        WrappedArray<StiffnessMatrix::Scalar> a(Ain.valuePtr(), Ain.nonZeros());
+        Eigen::SparseMatrix<double, Eigen::RowMajor, StiffnessMatrix::StorageIndex> row_major = Ain;
+        row_major.makeCompressed();
+        WrappedArray<StiffnessMatrix::StorageIndex> ia(row_major.outerIndexPtr(), numRows + 1);
+        WrappedArray<StiffnessMatrix::StorageIndex> ja(row_major.innerIndexPtr(), row_major.nonZeros());
+        WrappedArray<StiffnessMatrix::Scalar> a(row_major.valuePtr(), row_major.nonZeros());
         if (params_["precond"]["class"] == "schur_pressure_correction")
         {
             std::vector<char> pmask(numRows, 0);
@@ -249,9 +251,11 @@ namespace polysolve::linear
 
         int numRows = Ain.rows();
 
-        WrappedArray<StiffnessMatrix::StorageIndex> ia(Ain.outerIndexPtr(), numRows + 1);
-        WrappedArray<StiffnessMatrix::StorageIndex> ja(Ain.innerIndexPtr(), Ain.nonZeros());
-        WrappedArray<StiffnessMatrix::Scalar> a(Ain.valuePtr(), Ain.nonZeros());
+        Eigen::SparseMatrix<double, Eigen::RowMajor, StiffnessMatrix::StorageIndex> row_major = Ain;
+        row_major.makeCompressed();
+        WrappedArray<StiffnessMatrix::StorageIndex> ia(row_major.outerIndexPtr(), numRows + 1);
+        WrappedArray<StiffnessMatrix::StorageIndex> ja(row_major.innerIndexPtr(), row_major.nonZeros());
+        WrappedArray<StiffnessMatrix::Scalar> a(row_major.valuePtr(), row_major.nonZeros());
 
         if (params_["precond"]["class"] == "schur_pressure_correction")
         {

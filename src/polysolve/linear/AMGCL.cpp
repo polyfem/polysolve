@@ -2,6 +2,7 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 #include "AMGCL.hpp"
+#include "AMGCLParameters.hpp"
 
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -64,33 +65,6 @@ namespace polysolve::linear
             return params;
         }
 
-        void set_params(const json &params, json &out)
-        {
-            if (params.contains("AMGCL"))
-            {
-                // Patch the stored params with input ones
-                if (params["AMGCL"].contains("precond"))
-                    out["precond"].merge_patch(params["AMGCL"]["precond"]);
-                if (params["AMGCL"].contains("solver"))
-                    out["solver"].merge_patch(params["AMGCL"]["solver"]);
-
-                if (out["precond"]["class"] == "schur_pressure_correction")
-                {
-                    // Initialize the u and p solvers with a tolerance that is comparable to the main solver's
-                    if (!out["precond"].contains("usolver"))
-                    {
-                        out["precond"]["usolver"] = R"({"solver": {"maxiter": 100}})"_json;
-                        out["precond"]["usolver"]["solver"]["tol"] = 10 * out["solver"]["tol"].get<double>();
-                    }
-                    if (!out["precond"].contains("usolver"))
-                    {
-                        out["precond"]["psolver"] = R"({"solver": {"maxiter": 100}})"_json;
-                        out["precond"]["psolver"]["solver"]["tol"] = 10 * out["solver"]["tol"].get<double>();
-                    }
-                }
-            }
-        }
-
         boost::property_tree::ptree property_tree(const json &params)
         {
             std::stringstream stream;
@@ -127,7 +101,7 @@ namespace polysolve::linear
                 return;
             }
 
-            set_params(params, params_);
+            detail::merge_amgcl_parameters(params, params_);
         }
     }
 
@@ -253,7 +227,7 @@ namespace polysolve::linear
     template <int BLOCK_SIZE>
     void AMGCL_Block<BLOCK_SIZE>::set_parameters(const json &params)
     {
-        set_params(params, params_);
+        detail::merge_amgcl_parameters(params, params_);
     }
 
     template <int BLOCK_SIZE>

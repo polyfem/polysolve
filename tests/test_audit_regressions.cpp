@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 #include <polysolve/linear/SaddlePointSolver.hpp>
 #include <polysolve/linear/EigenSolver.hpp>
+#include <polysolve/linear/AMGCLParameters.hpp>
 #include <Eigen/IterativeLinearSolvers>
 
 #include <polysolve/nonlinear/Solver.hpp>
@@ -598,3 +599,22 @@ TEST_CASE("audit-amgcl-tolerance-setter", "[audit][linear]")
     CHECK((A * x - b).norm() / b.norm() < 1e-10);
 }
 #endif
+
+TEST_CASE("audit-amgcl-schur-defaults", "[audit][linear]")
+{
+    const bool supplied_velocity = GENERATE(false, true);
+    const bool supplied_pressure = GENERATE(false, true);
+    json out = {{"precond", {{"class", "amg"}}}, {"solver", {{"tol", 1e-5}}}};
+    json input = {{"AMGCL", {{"precond", {{"class", "schur_pressure_correction"}}}}}};
+    if (supplied_velocity)
+        input["AMGCL"]["precond"]["usolver"] = {{"solver", {{"tol", 0.2}, {"maxiter", 7}}}};
+    if (supplied_pressure)
+        input["AMGCL"]["precond"]["psolver"] = {{"solver", {{"tol", 0.3}, {"maxiter", 9}}}};
+    linear::detail::merge_amgcl_parameters(input, out);
+    REQUIRE(out["precond"].contains("usolver"));
+    REQUIRE(out["precond"].contains("psolver"));
+    CHECK(out["precond"]["usolver"]["solver"]["tol"].get<double>() == Approx(supplied_velocity ? 0.2 : 1e-4));
+    CHECK(out["precond"]["psolver"]["solver"]["tol"].get<double>() == Approx(supplied_pressure ? 0.3 : 1e-4));
+    CHECK(out["precond"]["usolver"]["solver"]["maxiter"] == (supplied_velocity ? 7 : 100));
+    CHECK(out["precond"]["psolver"]["solver"]["maxiter"] == (supplied_pressure ? 9 : 100));
+}

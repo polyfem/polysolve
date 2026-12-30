@@ -71,7 +71,11 @@ namespace polysolve::linear
             // Take a guess at the number of nonzeros (this assumes uniform distribution
             // not banded or heavily diagonal)
             std::vector<Eigen::Triplet<double>> entries;
-            entries.reserve((A.nonZeros() / (am * am)) * (sm * sm));
+            if (am > 0)
+            {
+                const double fraction = double(sm) / double(am);
+                entries.reserve(static_cast<size_t>(A.nonZeros() * fraction * fraction));
+            }
 
             // Iterate over outside
             for (int k = 0; k < A.outerSize(); ++k)
@@ -113,6 +117,14 @@ namespace polysolve::linear
         // g = f - (I-N)*A*N*f
 
         int n = A.outerSize();
+        if (n == 0)
+        {
+            u.resize(0);
+            Eigen::Vector4d result = Eigen::Vector4d::Zero();
+            if (should_compute_spectrum)
+                result.setConstant(std::numeric_limits<double>::quiet_NaN());
+            return result;
+        }
         Eigen::VectorXd N(n);
         N.setZero();
         for (int i : dirichlet_nodes)

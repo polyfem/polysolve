@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 #include <polysolve/linear/SaddlePointSolver.hpp>
 #include <polysolve/linear/EigenSolver.hpp>
+#include <polysolve/linear/FEMSolver.hpp>
 #include <polysolve/linear/AMGCLParameters.hpp>
 #include <Eigen/IterativeLinearSolvers>
 
@@ -202,6 +203,29 @@ TEST_CASE("audit-rectangular-least-squares", "[audit][linear]")
     CHECK_THROWS_AS(solver->solve(b, wrong_size), std::invalid_argument);
 }
 #endif
+
+TEST_CASE("audit-fem-large-slice", "[audit][linear]")
+{
+    // 65536^2 overflows a 32-bit integer to zero in the old reserve estimate.
+    const int n = 65536;
+    StiffnessMatrix A(n, n);
+    A.setIdentity();
+    Vector b = Vector::Ones(n), x = Vector::Zero(n);
+    auto solver = linear::Solver::create("Eigen::SimplicialLDLT", "");
+    REQUIRE_NOTHROW(linear::dirichlet_solve(*solver, A, b, {}, x, n, "", false, true));
+    CHECK((x - Vector::Ones(n)).norm() < 1e-12);
+}
+
+TEST_CASE("audit-fem-empty-system", "[audit][linear]")
+{
+    StiffnessMatrix A(0, 0);
+    Vector b(0), x(0);
+    auto solver = linear::Solver::create("Eigen::SimplicialLDLT", "");
+    Eigen::Vector4d spectrum;
+    REQUIRE_NOTHROW(spectrum = linear::dirichlet_solve(*solver, A, b, {}, x, 0, "", false, true));
+    CHECK(x.size() == 0);
+    CHECK(spectrum.isZero());
+}
 
 TEST_CASE("audit-regularized-newton-reset", "[audit][solver]")
 {

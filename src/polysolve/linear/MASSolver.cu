@@ -381,6 +381,8 @@ namespace polysolve::linear
         void solve(const Eigen::Ref<const Eigen::VectorXd> b, Eigen::Ref<Eigen::VectorXd> x)
         {
             status_ = MASSolverStatus::Running;
+            iterations_ = 0;
+            residual_norm_ = 0;
 
             if (b.size() != x.size() || !check_buffer_size(b.size()))
             {
@@ -490,7 +492,7 @@ namespace polysolve::linear
             // Compute rz = r^T M^-1 r.
             inner_product(*r_, *z_, *scalar_rz_, rt);
             const double rz0 = device2host(scalar_rz_->data(), rt);
-            if (ctd::isnan(rz0) || !ctd::isfinite(rz0))
+            if (!ctd::isfinite(rz0) || rz0 < 0)
             {
                 throw std::runtime_error("[MAS] Invalid initial residual.");
             }
@@ -503,6 +505,32 @@ namespace polysolve::linear
                 rr0 = device2host(scalar_rr_->data(), rt);
             }
 
+            const double initial_squared_norm = use_preconditioned_residual_norm_ ? rz0 : rr0;
+            const auto check_convergence = [&](double squared_norm)
+            {
+                if (!ctd::isfinite(squared_norm) || squared_norm < 0)
+                {
+                    residual_norm_ = ctd::numeric_limits<double>::quiet_NaN();
+                    throw std::runtime_error("[MAS] Invalid residual during PCG.");
+                }
+                residual_norm_ = ctd::sqrt(squared_norm);
+                if (squared_norm <= abs_tol_ * abs_tol_)
+                {
+                    status_ = MASSolverStatus::ReachAbsoluteTolerance;
+                    return true;
+                }
+                if (squared_norm <= rel_tol_ * rel_tol_ * initial_squared_norm)
+                {
+                    status_ = MASSolverStatus::ReachRelativeTolerance;
+                    return true;
+                }
+                return false;
+            };
+
+            // This also initializes diagnostics for a zero iteration budget.
+            if (check_convergence(initial_squared_norm))
+                return;
+
             // debug logging
             auto iter_window_begin = clock::now();
             for (int k = 1; k <= max_iter_; ++k)
@@ -513,11 +541,13 @@ namespace polysolve::linear
                 inner_product(*p_, *Ap_, *scalar_pAp_, rt);
                 // Compute alpha = (r M^-1 r) / (p^T A p).
                 scalar_division(*scalar_rz_, *scalar_pAp_, *scalar_alpha_, rt);
-                // Compute x = x + alpha A p.
+                // Compute x = x + alpha p.
                 axpby(1.0, scalar_alpha_->data(), 1.0, nullptr, *p_, *x_, rt);
 
+                const bool check_this_iteration = k % 10 == 0 || k == max_iter_;
                 // Compute residual b-Ax directly.
-                if (k % true_residual_period_ == 0)
+                // Always use the true residual when making a stopping decision.
+                if (k % true_residual_period_ == 0 || check_this_iteration)
                 {
                     spmv(*x_, *r_, rt);
                     axpby(1.0, nullptr, -1.0, nullptr, *b_, *r_, rt);
@@ -539,33 +569,16 @@ namespace polysolve::linear
                 iterations_ = k;
                 bool converged = false;
 
-                // Check convergence every 10 iterations.
-                if (k % 10 == 0)
+                // Retain the normal check cadence, but also check the final
+                // iterate for budgets which are not multiples of ten.
+                if (check_this_iteration)
                 {
                     if (use_preconditioned_residual_norm_)
-                    {
-                        double rz_new = device2host(scalar_rz_->data(), rt);
-                        residual_norm_ = ctd::sqrt(rz_new);
-                        if (rz_new <= rel_tol_ * rel_tol_ * rz0 || rz_new <= abs_tol_ * abs_tol_)
-                        {
-                            status_ = (rz_new <= abs_tol_ * abs_tol_)
-                                          ? MASSolverStatus::ReachAbsoluteTolerance
-                                          : MASSolverStatus::ReachRelativeTolerance;
-                            converged = true;
-                        }
-                    }
+                        converged = check_convergence(device2host(scalar_rz_->data(), rt));
                     else
                     {
                         inner_product(*r_, *r_, *scalar_rr_, rt);
-                        double rr = device2host(scalar_rr_->data(), rt);
-                        residual_norm_ = ctd::sqrt(rr);
-                        if (rr <= rel_tol_ * rel_tol_ * rr0 || rr <= abs_tol_ * abs_tol_)
-                        {
-                            status_ = (rr <= abs_tol_ * abs_tol_)
-                                          ? MASSolverStatus::ReachAbsoluteTolerance
-                                          : MASSolverStatus::ReachRelativeTolerance;
-                            converged = true;
-                        }
+                        converged = check_convergence(device2host(scalar_rr_->data(), rt));
                     }
                 }
 
@@ -592,7 +605,7 @@ namespace polysolve::linear
                 axpby(1.0, nullptr, 1.0, scalar_beta_->data(), *z_, *p_, rt);
             }
 
-            if (iterations_ == max_iter_)
+            if (status_ == MASSolverStatus::Running)
             {
                 status_ = MASSolverStatus::ReachMaxIterations;
             }

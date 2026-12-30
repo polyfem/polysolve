@@ -121,6 +121,80 @@ TEST_CASE("gpu-audit-mas-warm-start", "[gpu-audit][gpu][linear][mas]")
         CHECK((x - initial).norm() == 0);
     }
 }
+
+TEST_CASE("gpu-audit-mas-final-residual", "[gpu-audit][gpu][linear][mas]")
+{
+    using namespace polysolve;
+    const int block_size = GENERATE(1, 2, 3);
+    const int budget = GENERATE(0, 1, 10, 11);
+    const int n = 40 * block_size;
+    const StiffnessMatrix A = gpu_mas_matrix(n, block_size);
+    const Eigen::VectorXd b = A * Eigen::VectorXd::Ones(n);
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(n);
+    const double tolerance = 1e-9;
+    auto solver = linear::Solver::create("MAS", "");
+    solver->set_block_size(block_size);
+    solver->set_parameters({{"MAS", {{"max_iter", budget}, {"absolute_tolerance", tolerance},
+                                      {"relative_tolerance", 0}, {"use_preconditioned_residual_norm", false}}}});
+    solver->analyze_pattern(A, n);
+    solver->factorize(A);
+    REQUIRE_NOTHROW(solver->solve(b, x));
+    const double residual = (A * x - b).norm();
+    json info;
+    solver->get_info(info);
+    REQUIRE(std::isfinite(info["solver_error"].get<double>()));
+    CHECK(std::abs(info["solver_error"].get<double>() - residual) < 1e-11 * b.norm());
+    CHECK(info["solver_iter"].get<int>() <= budget);
+    // Derive success from the returned iterate, without assuming how many
+    // iterations the preconditioner needs. Success at the budget stays success.
+    if (residual <= tolerance)
+        CHECK(info["solver_status"] == "Reach absolute tolerance");
+    else
+    {
+        CHECK(info["solver_status"] == "Reach max iterations");
+        CHECK(info["solver_iter"] == budget);
+    }
+}
+
+TEST_CASE("gpu-audit-mas-initial-convergence-and-reuse", "[gpu-audit][gpu][linear][mas]")
+{
+    using namespace polysolve;
+    const int block_size = GENERATE(1, 2, 3);
+    const bool preconditioned_norm = GENERATE(false, true);
+    const int n = 40 * block_size;
+    const StiffnessMatrix A = gpu_mas_matrix(n, block_size);
+    const Eigen::VectorXd expected = Eigen::VectorXd::Ones(n);
+    const Eigen::VectorXd b = A * expected;
+    auto solver = linear::Solver::create("MAS", "");
+    solver->set_block_size(block_size);
+    solver->set_parameters({{"MAS", {{"max_iter", 1}, {"absolute_tolerance", 0},
+                                      {"relative_tolerance", 0}, {"use_preconditioned_residual_norm", preconditioned_norm}}}});
+    solver->analyze_pattern(A, n);
+    solver->factorize(A);
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(n);
+    REQUIRE_NOTHROW(solver->solve(b, x)); // Populate diagnostics from a prior solve.
+    for (const bool zero_rhs : {false, true})
+    {
+        const Eigen::VectorXd rhs = zero_rhs ? Eigen::VectorXd::Zero(n).eval() : b;
+        x = zero_rhs ? Eigen::VectorXd::Zero(n).eval() : expected;
+        REQUIRE_NOTHROW(solver->solve(rhs, x));
+        CHECK((A * x - rhs).norm() == 0);
+        json info;
+        solver->get_info(info);
+        CHECK(info["solver_iter"] == 0);
+        CHECK(info["solver_error"] == 0);
+        CHECK(info["solver_status"] == "Reach absolute tolerance");
+    }
+    // A zero budget must also replace the previous zero residual diagnostics.
+    solver->set_parameters({{"MAS", {{"max_iter", 0}}}});
+    x.setZero();
+    REQUIRE_NOTHROW(solver->solve(b, x));
+    json info;
+    solver->get_info(info);
+    CHECK(info["solver_iter"] == 0);
+    CHECK(info["solver_error"].get<double>() > 0);
+    CHECK(info["solver_status"] == "Reach max iterations");
+}
 #endif
 
 #ifdef POLYSOLVE_WITH_CUSOLVER

@@ -1,0 +1,141 @@
+name: Documentation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - LICENSE
+      - '*-solver-spec.json'
+      - src/**
+      - cmake/**
+      - CMakeLists.txt
+      - Doxyfile
+      - docs/**
+      - .github/workflows/documentation.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  examples:
+    name: README examples (${{ matrix.config }}, large_index=${{ matrix.large_index }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+        large_index: ['ON', 'OFF']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Configure with Eigen backends
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          -DPOLYSOLVE_LARGE_INDEX=${{ matrix.large_index }}
+          -DPOLYSOLVE_WITH_TESTS=OFF -DPOLYSOLVE_WITH_DOC_EXAMPLES=ON
+          -DPOLYSOLVE_WITH_MIXED_INTEGER=ON
+          -DPOLYSOLVE_WITH_CHOLMOD=OFF -DPOLYSOLVE_WITH_UMFPACK=OFF
+          -DPOLYSOLVE_WITH_SUPERLU=OFF -DPOLYSOLVE_WITH_SPQR=OFF
+          -DPOLYSOLVE_WITH_MKL=OFF -DPOLYSOLVE_WITH_HYPRE=OFF
+          -DPOLYSOLVE_WITH_AMGCL=OFF -DPOLYSOLVE_WITH_SPECTRA=OFF
+      - name: Compile README programs
+        run: cmake --build build --parallel 2
+      - name: Execute README programs and check numerical results
+        run: ctest --test-dir build -L documentation --output-on-failure --no-tests=error
+
+  reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: geometryprocessing/json-spec-engine
+          # Same version as cmake/recipes/jse.cmake.
+          ref: 1ca70f079d3536f297a6af615932ed04059c8fbc
+          path: json-spec-engine
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r json-spec-engine/requirements.txt
+      - name: Validate descriptions and generate website pages
+        run: >-
+          python docs/generate.py --jse json-spec-engine --output build-docs
+          --source-ref "${{ github.sha }}"
+      - name: Install Doxygen and Graphviz
+        run: |
+          wget https://github.com/doxygen/doxygen/releases/download/Release_1_9_8/doxygen-1.9.8.linux.bin.tar.gz
+          tar -xzf doxygen-1.9.8.linux.bin.tar.gz
+          sudo make -C doxygen-1.9.8 install
+          sudo apt-get update
+          sudo apt-get install -y graphviz
+      - name: Generate C++ API reference
+        run: |
+          doxygen Doxyfile
+          touch build-doxygen/html/.nojekyll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polysolve-documentation
+          path: build-docs/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polysolve-cpp-api
+          path: build-doxygen/html/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  deploy-api:
+    needs: [examples, reference]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: polysolve-api-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: polysolve-cpp-api
+          path: api-html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: api-html
+      - name: Deploy C++ API to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  rebuild-website:
+    needs: [deploy-api]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rebuild the PolyFEM website
+        uses: actions/github-script@v8
+        env:
+          WEBSITE_TOKEN: ${{ secrets.PAT_TOKEN }}
+        with:
+          github-token: ${{ secrets.PAT_TOKEN || github.token }}
+          script: |
+            if (!process.env.WEBSITE_TOKEN) {
+              core.setFailed('Configure PAT_TOKEN with Actions write access to polyfem/polyfem.github.io; see docs/README.md.');
+              return;
+            }
+            await github.rest.actions.createWorkflowDispatch({
+              owner: 'polyfem',
+              repo: 'polyfem.github.io',
+              workflow_id: 'build.yml',
+              ref: 'docs'
+            });

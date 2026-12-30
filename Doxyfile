@@ -1,0 +1,49 @@
+PROJECT_NAME           = PolySolve
+PROJECT_BRIEF          = "Linear, nonlinear, and mixed-integer solvers"
+OUTPUT_DIRECTORY       = build-doxygen
+INPUT                  = README.md src
+FILE_PATTERNS          = *.hpp *.h *.cuh *.md
+RECURSIVE              = YES
+USE_MDFILE_AS_MAINPAGE  = README.md
+FILTER_PATTERNS        = "*.md=python3 docs/doxygen_filter.py"
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = NO
+FULL_PATH_NAMES        = NO
+STRIP_FROM_INC_PATH    = src
+JAVADOC_AUTOBRIEF      = YES
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_AS_ERROR          = YES
+WARN_LOGFILE           = build-doxygen/warnings.log
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+HTML_HEADER            = docs/_doxygen/header.html
+HTML_FOOTER            = docs/_doxygen/footer.html
+HTML_EXTRA_STYLESHEET  = docs/_doxygen/doxygen-awesome.css \
+                         docs/_doxygen/doxygen-awesome-sidebar-only.css \
+                         docs/_doxygen/doxygen-awesome-sidebar-only-darkmode-toggle.css \
+                         docs/_doxygen/custom.css
+HTML_EXTRA_FILES       = docs/_doxygen/doxygen-awesome-darkmode-toggle.js \
+                         docs/_doxygen/doxygen-awesome-fragment-copy-button.js \
+                         docs/_doxygen/doxygen-awesome-paragraph-link.js \
+                         docs/_doxygen/jquery.js \
+                         docs/_doxygen/favicon.ico
+HTML_COLORSTYLE_HUE    = 220
+HTML_COLORSTYLE_SAT    = 100
+HTML_COLORSTYLE_GAMMA  = 80
+HTML_DYNAMIC_MENUS     = YES
+HTML_DYNAMIC_SECTIONS  = NO
+GENERATE_TREEVIEW      = YES
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = YES
+TREEVIEW_WIDTH         = 250
+SEARCHENGINE           = YES
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+GENERATE_LATEX         = NO
+HAVE_DOT               = YES
+DOT_IMAGE_FORMAT       = svg
+INTERACTIVE_SVG        = YES
+CLASS_GRAPH            = YES
+COLLABORATION_GRAPH    = NO

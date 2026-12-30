@@ -24,11 +24,13 @@ namespace polysolve::nonlinear::line_search
         LineSearch(const json &params, spdlog::logger &m_logger);
         virtual ~LineSearch() = default;
 
-        /// @brief 
+        /// @brief Find an admissible step along the current descent direction.
         /// @param x Current input vector (n x 1)
         /// @param x_delta Current descent direction (n x 1)
         /// @param objFunc Objective function
-        /// @return 
+        /// @param maximum_step_size Upper bound on the scalar step size.
+        /// @param feasible Optional predicate restricting admissible trial vectors.
+        /// @return Accepted step size, or NaN if the line search fails.
         double line_search(
             const TVector &x,
             const TVector &x_delta,

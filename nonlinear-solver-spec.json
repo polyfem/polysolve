@@ -26,7 +26,7 @@
             "box_constraints",
             "advanced"
         ],
-        "doc": "Settings for nonlinear solver. Interior-loop linear solver settings are defined in the solver/linear section."
+        "doc": "Nonlinear optimization settings. Pass the inner linear solver configuration as the separate linear_solver_params argument to Solver::create."
     },
     {
         "pointer": "/solver",
@@ -58,14 +58,14 @@
         "default": 0,
         "type": "float",
         "min": 0,
-        "doc": "Stopping criterion: minimal change of the variables x for the iterations to continue relative to first step in nonlinear solve."
+        "doc": "Stop when the norm of the unscaled update direction divided by its first-iteration value is below this tolerance. Zero disables this criterion."
     },
     {
         "pointer": "/rel_grad_norm_tol",
         "default": 1e-10,
         "type": "float",
         "min": 0,
-        "doc": "Stopping criterion: minimal gradient for the iterations to continue relative to first step in nonlinear solve."
+        "doc": "Stop when the gradient norm divided by its initial value is below this tolerance. Zero disables this criterion."
     },
     {
         "pointer": "/newton_decrement_tol",
@@ -79,19 +79,19 @@
         "default": 1e-10,
         "type": "float",
         "min": 0,
-        "doc": "Stopping criterion: Minimal gradient norm for the iterations to continue."
+        "doc": "Stop when the gradient norm computed by Problem::grad_norm is below this tolerance, rescaled by Problem::grad_norm_rescaling."
     },
     {
         "pointer": "/first_grad_norm_tol",
         "default": 1e-12,
         "type": "float",
-        "doc": "Minimal gradient norm for the iterations to not start, assume we already are at a minimum."
+        "doc": "Skip optimization when the initial gradient norm is below this tolerance, rescaled by Problem::grad_norm_rescaling."
     },
     {
         "pointer": "/norm_type",
         "default": "L2",
         "type": "string",
-        "doc": "Norm to use when computing stopping criteria in nonlinear solve.",
+        "doc": "Norm selector passed to Problem norm and rescaling callbacks for stopping criteria. The base Problem uses the vector two-norm for Euclidean and L2, and the maximum absolute component for Linf. Override its callbacks for application-specific weighting.",
         "options": [
             "Euclidean",
             "L2",
@@ -188,19 +188,19 @@
         "pointer": "/Newton/reg_weight_min",
         "default": 1e-8,
         "type": "float",
-        "doc": "Minimum regulariztion weight."
+        "doc": "Initial diagonal regularization weight added to the Hessian in regularized Newton strategies."
     },
     {
         "pointer": "/Newton/reg_weight_max",
         "default": 1e8,
         "type": "float",
-        "doc": "Maximum regulariztion weight."
+        "doc": "Upper limit on the diagonal regularization weight when retrying a Newton direction."
     },
     {
         "pointer": "/Newton/reg_weight_inc",
         "default": 10,
         "type": "float",
-        "doc": "Regulariztion weight increment."
+        "doc": "Multiplicative increase of the diagonal regularization weight after a failed Newton direction."
     },
     {
         "pointer": "/Newton/force_psd_projection",
@@ -236,25 +236,25 @@
         "pointer": "/ADAM/alpha",
         "default": 0.001,
         "type": "float",
-        "doc": "Parameter alpha for ADAM."
+        "doc": "ADAM learning rate multiplying the bias-corrected update."
     },
     {
         "pointer": "/ADAM/beta_1",
         "default": 0.9,
         "type": "float",
-        "doc": "Parameter beta_1 for ADAM."
+        "doc": "Exponential decay factor for the first moment of the gradient in ADAM."
     },
     {
         "pointer": "/ADAM/beta_2",
         "default": 0.999,
         "type": "float",
-        "doc": "Parameter beta_2 for ADAM."
+        "doc": "Exponential decay factor for the second moment of the gradient in ADAM."
     },
     {
         "pointer": "/ADAM/epsilon",
         "default": 1e-8,
         "type": "float",
-        "doc": "Parameter epsilon for ADAM."
+        "doc": "Positive denominator offset used to stabilize the ADAM update."
     },
     {
         "pointer": "/StochasticADAM",
@@ -273,25 +273,25 @@
         "pointer": "/StochasticADAM/alpha",
         "default": 0.001,
         "type": "float",
-        "doc": "Parameter alpha for ADAM."
+        "doc": "ADAM learning rate multiplying the bias-corrected update."
     },
     {
         "pointer": "/StochasticADAM/beta_1",
         "default": 0.9,
         "type": "float",
-        "doc": "Parameter beta_1 for ADAM."
+        "doc": "Exponential decay factor for the first moment of the gradient in ADAM."
     },
     {
         "pointer": "/StochasticADAM/beta_2",
         "default": 0.999,
         "type": "float",
-        "doc": "Parameter beta_2 for ADAM."
+        "doc": "Exponential decay factor for the second moment of the gradient in ADAM."
     },
     {
         "pointer": "/StochasticADAM/epsilon",
         "default": 1e-8,
         "type": "float",
-        "doc": "Parameter epsilon for ADAM."
+        "doc": "Positive denominator offset used to stabilize the ADAM update."
     },
     {
         "pointer": "/StochasticADAM/erase_component_probability",
@@ -317,7 +317,7 @@
     {
         "pointer": "/solver",
         "type": "list",
-        "doc": "List of solvers for ballback. Eg, [{'type':'Newton'}, {'type':'L-BFGS'}, {'type':'GradientDescent'}] will solve using Newton, in case of failure will fallback to L-BFGS and eventually to GradientDescent"
+        "doc": "Ordered list of descent strategies for fallback. Eg, [{'type':'Newton'}, {'type':'L-BFGS'}, {'type':'GradientDescent'}] will solve using Newton, in case of failure will fallback to L-BFGS and eventually to GradientDescent"
     },
     {
         "pointer": "/solver/*",
@@ -531,19 +531,19 @@
         "pointer": "/solver/*/reg_weight_min",
         "default": 1e-8,
         "type": "float",
-        "doc": "Minimum regulariztion weight."
+        "doc": "Initial diagonal regularization weight added to the Hessian in regularized Newton strategies."
     },
     {
         "pointer": "/solver/*/reg_weight_max",
         "default": 1e8,
         "type": "float",
-        "doc": "Maximum regulariztion weight."
+        "doc": "Upper limit on the diagonal regularization weight when retrying a Newton direction."
     },
     {
         "pointer": "/solver/*/reg_weight_inc",
         "default": 10,
         "type": "float",
-        "doc": "Regulariztion weight increment."
+        "doc": "Multiplicative increase of the diagonal regularization weight after a failed Newton direction."
     },
     {
         "pointer": "/solver/*/erase_component_probability",
@@ -561,25 +561,25 @@
         "pointer": "/solver/*/alpha",
         "default": 0.001,
         "type": "float",
-        "doc": "Parameter alpha for ADAM."
+        "doc": "ADAM learning rate multiplying the bias-corrected update."
     },
     {
         "pointer": "/solver/*/beta_1",
         "default": 0.9,
         "type": "float",
-        "doc": "Parameter beta_1 for ADAM."
+        "doc": "Exponential decay factor for the first moment of the gradient in ADAM."
     },
     {
         "pointer": "/solver/*/beta_2",
         "default": 0.999,
         "type": "float",
-        "doc": "Parameter beta_2 for ADAM."
+        "doc": "Exponential decay factor for the second moment of the gradient in ADAM."
     },
     {
         "pointer": "/solver/*/epsilon",
         "default": 1e-8,
         "type": "float",
-        "doc": "Parameter epsilon for ADAM."
+        "doc": "Positive denominator offset used to stabilize the ADAM update."
     },
     {
         "pointer": "/line_search",
@@ -617,7 +617,7 @@
         "pointer": "/line_search/use_grad_norm_tol",
         "default": 1e-6,
         "type": "float",
-        "doc": "When the energy is smaller than use_grad_norm_tol, line-search uses norm of gradient instead of energy"
+        "doc": "Enable gradient-norm acceptance mode for methods that support it when the initial gradient norm is below this threshold times Problem::grad_norm_rescaling. The threshold applies to the gradient norm."
     },
     {
         "pointer": "/line_search/accept_energy_decrease_in_grad_mode",
@@ -629,37 +629,37 @@
         "pointer": "/line_search/min_step_size",
         "default": 1e-10,
         "type": "float",
-        "doc": "Mimimum step size"
+        "doc": "Fail the current strategy when the line-search step size reaches or falls below this value."
     },
     {
         "pointer": "/line_search/max_step_size_iter",
         "default": 30,
         "type": "int",
-        "doc": "Number of iterations"
+        "doc": "Maximum number of line-search reductions before the current strategy fails."
     },
     {
         "pointer": "/line_search/min_step_size_final",
         "default": 1e-20,
         "type": "float",
-        "doc": "Mimimum step size for last descent strategy"
+        "doc": "Minimum permitted line-search step size for the last descent strategy."
     },
     {
         "pointer": "/line_search/max_step_size_iter_final",
         "default": 100,
         "type": "int",
-        "doc": "Number of iterations for last descent strategy"
+        "doc": "Maximum number of line-search reductions for the last descent strategy."
     },
     {
         "pointer": "/line_search/default_init_step_size",
         "default": 1,
         "type": "float",
-        "doc": "Initial step size"
+        "doc": "Initial multiplier of the update direction before validity checks and backtracking."
     },
     {
         "pointer": "/line_search/step_ratio",
         "default": 0.5,
         "type": "float",
-        "doc": "Ratio used to decrease the step"
+        "doc": "Multiplicative reduction factor for the trial step size during backtracking."
     },
     {
         "pointer": "/line_search/Armijo",
@@ -675,7 +675,7 @@
         "default": 1e-4,
         "type": "float",
         "min": 0,
-        "doc": "Armijo c parameter."
+        "doc": "Sufficient-decrease coefficient c in f(x + alpha d) <= f(x) + c alpha grad(f)^T d."
     },
     {
         "pointer": "/line_search/RobustArmijo",
@@ -695,6 +695,7 @@
     },
     {
         "pointer": "/box_constraints",
+        "doc": "Bounds, step limits, and feasibility tolerance for BoxConstraintSolver (L-BFGS-B and MMA).",
         "type": "object",
         "optional": [
             "bounds",
@@ -707,22 +708,22 @@
         "pointer": "/box_constraints/bounds",
         "default": [],
         "type": "list",
-        "doc": "Box constraints on optimization variables."
+        "doc": "Bounds for BoxConstraintSolver: [lower, upper] shared by all variables, or [lower_bounds, upper_bounds] with one entry per variable in each array."
     },
     {
         "pointer": "/box_constraints/bounds/*",
         "type": "list",
-        "doc": "Box constraint values on optimization variables."
+        "doc": "Array of per-variable lower bounds or per-variable upper bounds."
     },
     {
         "pointer": "/box_constraints/bounds/*/*",
         "type": "float",
-        "doc": "Box constraint values on optimization variables."
+        "doc": "Lower or upper bound for one optimization variable."
     },
     {
         "pointer": "/box_constraints/bounds/*",
         "type": "float",
-        "doc": "Box constraint values on optimization variables."
+        "doc": "Shared lower bound or shared upper bound for all optimization variables."
     },
     {
         "pointer": "/box_constraints/constraint_tol",

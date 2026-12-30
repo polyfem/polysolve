@@ -102,7 +102,10 @@ namespace polysolve
     /// half an ulp per coefficient. That is what lets a problem certify a
     /// whole segment and trust any point the line search picks on it.
     /// std::fma rounds once on every platform (in hardware where available).
-    /// @param out Result, which must not alias x or dx; its storage is reused.
+    /// @param[in] x Starting point.
+    /// @param[in] s Scalar multiplier of the update direction.
+    /// @param[in] dx Update direction, with the same size as x.
+    /// @param[out] out Result, which must not alias x or dx; its storage is reused.
     inline void step_along(const Eigen::VectorXd &x, const double s, const Eigen::VectorXd &dx, Eigen::VectorXd &out)
     {
         assert(x.size() == dx.size());

@@ -76,6 +76,29 @@ namespace
     };
 }
 
+TEST_CASE("audit-part3-raw-gradient-before-norm", "[audit][solver]")
+{
+    const bool boxed = GENERATE(false, true);
+    const double invalid = GENERATE(std::numeric_limits<double>::infinity(),
+                                    -std::numeric_limits<double>::infinity(),
+                                    std::numeric_limits<double>::quiet_NaN());
+    class InvalidGradient : public AuditQuadratic
+    {
+    public:
+        InvalidGradient(double invalid) : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)), invalid(invalid) {}
+        void gradient(const Vector &, Vector &g) override { g = Vector::Constant(1, invalid); }
+        double grad_norm(const Vector &, NormType) const override { return 0; }
+        double invalid;
+    } problem(invalid);
+    json params = {{"solver", boxed ? "L-BFGS-B" : "GradientDescent"},
+                   {"box_constraints", {{"bounds", {0.0, 1.0}}}}};
+    auto solver = boxed ? BoxConstraintSolver::create(params, {}, 1, audit_logger())
+                        : Solver::create(params, {}, 1, audit_logger());
+    Vector x = Vector::Constant(1, invalid < 0 ? 1 : 0);
+    CHECK_THROWS(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NanEncountered);
+}
+
 TEST_CASE("audit-mma-constraint-jacobian", "[audit][solver]")
 {
     const bool reverse_constraints = GENERATE(false, true);

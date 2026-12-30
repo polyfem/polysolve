@@ -327,6 +327,13 @@ namespace polysolve::nonlinear
                 objFunc.gradient(x, grad);
             }
 
+            // Projection and custom norms can hide invalid raw derivatives.
+            if (grad.size() != x.size() || !grad.allFinite())
+            {
+                m_status = Status::NanEncountered;
+                log_and_throw_error(m_logger, "[{}][{}] Gradient has invalid size or non-finite entries; stopping", descent_strategy_name(), m_line_search->name());
+            }
+
             {
                 POLYSOLVE_SCOPED_STOPWATCH_IF(m_track_info, "verify gradient", grad_time, m_logger);
                 verify_gradient(objFunc, x, grad);
@@ -343,7 +350,7 @@ namespace polysolve::nonlinear
                 m_current.relGradNorm = m_current.gradNorm / initial_grad_norm;
             }
 
-            if (std::isnan(m_current.gradNorm))
+            if (!std::isfinite(m_current.gradNorm))
             {
                 m_status = Status::NanEncountered;
                 log_and_throw_error(m_logger, "[{}][{}] Gradient is nan; stopping", descent_strategy_name(), m_line_search->name());

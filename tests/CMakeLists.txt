@@ -9,6 +9,9 @@ set(test_sources
 	test_json.cpp
 	test_audit_regressions.cpp
 )
+if(POLYSOLVE_WITH_CUDA)
+	list(APPEND test_sources test_gpu_audit.cpp)
+endif()
 if(POLYSOLVE_WITH_MIXED_INTEGER)
 	list(APPEND test_sources test_mixed_integer_solver.cpp)
 endif()

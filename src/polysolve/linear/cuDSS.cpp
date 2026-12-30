@@ -3,6 +3,8 @@
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
+#include <algorithm>
+#include <limits>
 
 #include <spdlog/spdlog.h>
 
@@ -39,6 +41,17 @@ namespace polysolve::linear
     {
         using clock = std::chrono::steady_clock;
 
+        Eigen::SparseMatrix<double, Eigen::RowMajor, int> compressed_csr(const StiffnessMatrix &A)
+        {
+            if (A.rows() <= 0 || A.rows() != A.cols()
+                || A.rows() > std::numeric_limits<int>::max()
+                || A.nonZeros() > std::numeric_limits<int>::max())
+                throw std::invalid_argument("[cuDSS] Expected a nonempty square matrix with 32-bit CSR indices.");
+            Eigen::SparseMatrix<double, Eigen::RowMajor, int> result = A;
+            result.makeCompressed();
+            return result;
+        }
+
         double elapsed_seconds(const std::chrono::time_point<clock> &begin)
         {
             return std::chrono::duration<double>(clock::now() - begin).count();
@@ -62,6 +75,7 @@ namespace polysolve::linear
 
     void cuDSSSolver::free_device_memory()
     {
+        m_factorized = false;
         if (MatrixA)
         {
             CHECK_CUDSS(cudssMatrixDestroy(MatrixA));
@@ -117,6 +131,8 @@ namespace polysolve::linear
 
     void cuDSSSolver::analyze_pattern(const StiffnessMatrix &A, const int precond_num)
     {
+        m_factorized = false;
+        const auto csr = compressed_csr(A);
         free_device_memory();
 
         {
@@ -128,17 +144,19 @@ namespace polysolve::linear
 
         {
             auto phase_begin = clock::now();
-            m_nrows = A.rows();
-            m_ncols = A.cols();
-            m_nnz = A.nonZeros();
+            m_nrows = csr.rows();
+            m_ncols = csr.cols();
+            m_nnz = csr.nonZeros();
+            m_row_offsets.assign(csr.outerIndexPtr(), csr.outerIndexPtr() + m_nrows + 1);
+            m_column_indices.assign(csr.innerIndexPtr(), csr.innerIndexPtr() + m_nnz);
 
             CHECK_CUDA(cudaMalloc(&d_csrRowOffsets, (m_nrows + 1) * sizeof(int)));
             CHECK_CUDA(cudaMalloc(&d_csrColIndices, m_nnz * sizeof(int)));
             CHECK_CUDA(cudaMalloc(&d_csrValues, m_nnz * sizeof(double)));
 
-            CHECK_CUDA(cudaMemcpy(d_csrRowOffsets, A.outerIndexPtr(), (m_nrows + 1) * sizeof(int), cudaMemcpyHostToDevice));
-            CHECK_CUDA(cudaMemcpy(d_csrColIndices, A.innerIndexPtr(), m_nnz * sizeof(int), cudaMemcpyHostToDevice));
-            CHECK_CUDA(cudaMemcpy(d_csrValues, A.valuePtr(), m_nnz * sizeof(double), cudaMemcpyHostToDevice));
+            CHECK_CUDA(cudaMemcpy(d_csrRowOffsets, csr.outerIndexPtr(), (m_nrows + 1) * sizeof(int), cudaMemcpyHostToDevice));
+            CHECK_CUDA(cudaMemcpy(d_csrColIndices, csr.innerIndexPtr(), m_nnz * sizeof(int), cudaMemcpyHostToDevice));
+            CHECK_CUDA(cudaMemcpy(d_csrValues, csr.valuePtr(), m_nnz * sizeof(double), cudaMemcpyHostToDevice));
 
             CHECK_CUDSS(cudssMatrixCreateCsr(
                 &MatrixA, m_nrows, m_ncols, m_nnz,
@@ -165,15 +183,29 @@ namespace polysolve::linear
 
     void cuDSSSolver::factorize(const StiffnessMatrix &A)
     {
+        m_factorized = false;
+        if (!MatrixA)
+            throw std::logic_error("[cuDSS] Call analyze_pattern before factorize.");
+        const auto csr = compressed_csr(A);
+        if (csr.rows() != m_nrows || csr.cols() != m_ncols || csr.nonZeros() != m_nnz
+            || !std::equal(m_row_offsets.begin(), m_row_offsets.end(), csr.outerIndexPtr())
+            || !std::equal(m_column_indices.begin(), m_column_indices.end(), csr.innerIndexPtr()))
+            throw std::invalid_argument("[cuDSS] Sparsity pattern changed; call analyze_pattern again.");
         auto phase_begin = clock::now();
+        CHECK_CUDA(cudaMemcpy(d_csrValues, csr.valuePtr(), m_nnz * sizeof(double), cudaMemcpyHostToDevice));
         CHECK_CUDSS(cudssExecute(cudss_handle, CUDSS_PHASE_FACTORIZATION, config, solverData,
                                  MatrixA, nullptr, nullptr));
         CHECK_CUDA(cudaDeviceSynchronize());
+        m_factorized = true;
         SPDLOG_TRACE("[cuDSS] [numerical_factorization] [{:.6f}]", elapsed_seconds(phase_begin));
     }
 
     void cuDSSSolver::solve(const Ref<const VectorXd> b, Ref<VectorXd> x)
     {
+        if (!m_factorized)
+            throw std::logic_error("[cuDSS] A successful factorization is required before solve.");
+        if (b.size() != m_nrows || x.size() != m_ncols)
+            throw std::invalid_argument("[cuDSS] RHS and solution dimensions do not match the matrix.");
         {
             auto phase_begin = clock::now();
             if (d_x == nullptr || d_b == nullptr)

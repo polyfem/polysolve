@@ -50,6 +50,8 @@ namespace polysolve::linear
         int m_nrows = 0;
         int m_ncols = 0;
         int m_nnz = 0;
+        std::vector<int> m_row_offsets, m_column_indices;
+        bool m_factorized = false;
 
         int *d_csrRowOffsets = nullptr;
         int *d_csrColIndices = nullptr;

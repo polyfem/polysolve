@@ -1620,3 +1620,50 @@ TEST_CASE("audit-part3-newton-model-revision", "[audit][solver]")
     CHECK(counted.assemblies == 2);
     CHECK(direction(0) == Approx(1 / (4 + 1e-7)));
 }
+
+TEST_CASE("audit-part3-mma-constraint-revision", "[audit][solver]")
+{
+    class CountingConstraint : public AuditLinearConstraint
+    {
+    public:
+        CountingConstraint() : AuditLinearConstraint(Vector::Ones(1), 1) {}
+        double value(const Vector &x) override { ++evaluations; return AuditLinearConstraint::value(x); }
+        int evaluations = 0;
+    };
+    auto constraint = std::make_shared<CountingConstraint>();
+    class ChangingObjective : public AuditQuadratic
+    {
+    public:
+        ChangingObjective(std::shared_ptr<CountingConstraint> c)
+            : AuditQuadratic(Matrix::Identity(1, 1), Vector::Ones(1)), constraint(c) {}
+        void post_step(const PostStepData &data) override
+        {
+            if (data.iter_num == 1) { center.setZero(); constraint->offset = -1; }
+        }
+        std::shared_ptr<CountingConstraint> constraint;
+    } problem(constraint);
+    auto solver = BoxConstraintSolver::create(
+        {{"solver", "MMA"}, {"grad_norm_tol", 1e-5}, {"x_delta_tol", 0},
+         {"max_iterations", 2}, {"allow_out_of_iterations", true},
+         {"box_constraints", {{"bounds", {-2.0, 2.0}}}}, {"line_search", {{"method", "None"}}}},
+        {}, 1, audit_logger());
+    dynamic_cast<BoxConstraintSolver &>(*solver).add_constraint(constraint);
+    solver->set_direction_filter([](const Vector &, Vector &d) { d.setZero(); });
+    Vector x = Vector::Zero(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::IterationLimit);
+    CHECK(constraint->evaluations == 3); // once per iterate, shared by KKT and subproblem
+    CHECK(constraint->AuditLinearConstraint::value(x) == 1);
+
+    MMA strategy(json::object(), 1, audit_logger());
+    strategy.reset(1);
+    constraint->offset = 1;
+    strategy.add_constraint(constraint);
+    Vector grad = -Vector::Ones(1), lower = -2 * Vector::Ones(1), upper = 2 * Vector::Ones(1), direction;
+    REQUIRE(strategy.compute_boxed_update_direction(problem, x, grad, lower, upper, direction));
+    auto second = std::make_shared<AuditLinearConstraint>(-Vector::Ones(1), 0.5);
+    strategy.add_constraint(second); // the existing auxiliary model has the old count
+    REQUIRE(strategy.compute_boxed_update_direction(problem, x, grad, lower, upper, direction));
+    CHECK(direction.allFinite());
+    CHECK(std::isfinite(strategy.lagrangian_stationarity(x, grad, lower, upper)));
+}

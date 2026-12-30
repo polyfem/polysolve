@@ -15,15 +15,33 @@ namespace polysolve::nonlinear
     {
         Superclass::reset(ndof);
         mma.reset();
+        begin_iteration();
+    }
+
+    void MMA::begin_iteration()
+    {
+        constraints_cached_ = false;
         constraints_x_.resize(0);
+    }
+
+    void MMA::add_constraint(const std::shared_ptr<Problem> &constraint)
+    {
+        if (!constraint)
+            throw std::invalid_argument("An MMA constraint must not be null");
+        constraints_.push_back(constraint);
+        // MMAAux fixes its constraint count at construction. Preserve registered
+        // constraints, but rebuild the auxiliary model for the new layout.
+        mma.reset();
+        begin_iteration();
     }
 
     void MMA::evaluate_constraints(const TVector &x) const
     {
         // The stopping criteria and the subproblem use the same values: with PDE constraints,
         // each evaluation can cost a forward and an adjoint solve.
-        if (constraints_x_.size() == x.size() && constraints_x_ == x && constraint_values_.size() == constraints_.size())
+        if (constraints_cached_ && constraints_x_.size() == x.size() && constraints_x_ == x && constraint_values_.size() == constraints_.size())
             return;
+        constraints_cached_ = false;
         constraints_x_.resize(0); // in case of exceptions
         constraint_values_.resize(constraints_.size());
         constraint_gradients_.resize(x.size(), constraints_.size());
@@ -36,6 +54,7 @@ namespace polysolve::nonlinear
             constraint_gradients_.col(i) = gradient;
         }
         constraints_x_ = x;
+        constraints_cached_ = true;
     }
 
     double MMA::constraint_violation(const TVector &x) const

@@ -14,7 +14,8 @@ namespace polysolve::nonlinear
             const double characteristic_length,
             spdlog::logger &logger);
 
-        void add_constraint(const std::shared_ptr<Problem> &constraint) { constraints_.push_back(constraint); }
+        /// Adding a constraint restarts the auxiliary MMA model and its multipliers.
+        void add_constraint(const std::shared_ptr<Problem> &constraint);
 
         std::string name() const override { return "MMA"; }
 
@@ -37,6 +38,7 @@ namespace polysolve::nonlinear
         Eigen::Map<const Eigen::VectorXd> multipliers() const;
 
         mutable TVector constraints_x_; ///< Point the constraints have been evaluated at (empty if none)
+        mutable bool constraints_cached_ = false;
         mutable Eigen::VectorXd constraint_values_;
         mutable Eigen::MatrixXd constraint_gradients_; ///< One column per constraint
 
@@ -46,6 +48,7 @@ namespace polysolve::nonlinear
 
     public:
         void reset(const int ndof) override;
+        void begin_iteration() override;
 
         bool compute_boxed_update_direction(
             Problem &objFunc,

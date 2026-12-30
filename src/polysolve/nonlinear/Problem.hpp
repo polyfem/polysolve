@@ -116,7 +116,7 @@ namespace polysolve::nonlinear
         /// @brief Callback function used to determine if the solver should stop.
         /// @param state Current state of the solver.
         /// @param x Current solution.
-        /// @return True if the solver should stop, false otherwise.
+        /// @return True to continue, false to stop.
         virtual bool callback(const Criteria &state, const TVector &x) { return true; }
 
         /// @brief Callback function used Determine if the solver should stop.

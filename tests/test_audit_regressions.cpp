@@ -414,3 +414,49 @@ TEST_CASE("audit-dense-factorization-status", "[audit][linear]")
     // Eigen 5 exposes info() here; older Eigen versions do not.
     CHECK((info["solver_info"] == "Success" || info["solver_info"] == "NotAvailable"));
 }
+
+TEST_CASE("audit-callback-snapshots", "[audit][solver]")
+{
+    const bool track_info = GENERATE(false, true);
+    const int mode = GENERATE(0, 1, 2);
+    class SnapshotProblem : public AuditCachedQuadratic
+    {
+    public:
+        SnapshotProblem(int mode)
+            : AuditCachedQuadratic((mode == 0 ? 1.0 : 0.5) * Matrix::Identity(1, 1), Vector::Ones(1)), mode(mode) {}
+        void post_step(const PostStepData &data) override
+        {
+            gradient_error = std::max(gradient_error, (data.grad - H * (data.x - center)).norm());
+            if (data.solver_info.contains("energy"))
+                energy_error = std::max(energy_error, std::abs(data.solver_info["energy"].get<double>() - value(data.x)));
+            CHECK(data.iter_num == snapshots);
+            ++snapshots;
+        }
+        bool callback(const Criteria &criteria, const Vector &x) override
+        {
+            ++callbacks;
+            callback_error = std::max(callback_error, std::abs(criteria.gradNorm - (H * (x - center)).norm()));
+            return mode != 1;
+        }
+        int mode, snapshots = 0, callbacks = 0;
+        double gradient_error = 0, energy_error = 0, callback_error = 0;
+    } problem(mode);
+    json params = {{"solver", mode == 0 ? "Newton" : "GradientDescent"}, {"line_search", {{"method", "None"}}},
+                   {"advanced", {{"track_info", track_info}}}};
+    auto solver = Solver::create(params, {{"solver", "Eigen::SimplicialLDLT"}}, 1, audit_logger());
+    double iteration_callback_error = 0;
+    if (mode == 2)
+        solver->set_iteration_callback([&](const Criteria &criteria) {
+            iteration_callback_error = std::abs(criteria.gradNorm - (problem.H * (problem.last_x - problem.center)).norm());
+            return true;
+        });
+    Vector x = Vector::Zero(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(problem.snapshots == 2);
+    CHECK(problem.callbacks == 1);
+    CHECK(problem.gradient_error == 0);
+    CHECK(problem.energy_error == 0);
+    CHECK(problem.callback_error == 0);
+    CHECK(iteration_callback_error == 0);
+    CHECK(solver->status() == (mode == 0 ? Status::GradNormTolerance : Status::ObjectiveCustomStop));
+}

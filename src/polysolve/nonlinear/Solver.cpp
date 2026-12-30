@@ -526,7 +526,9 @@ namespace polysolve::nonlinear
             double rate;
             {
                 POLYSOLVE_SCOPED_STOPWATCH_IF(m_track_info, "line search", line_search_time, m_logger);
-                rate = m_line_search->line_search(x, delta_x, objFunc);
+                rate = m_line_search->line_search(x, delta_x, objFunc,
+                    maximum_step_size(x, delta_x),
+                    [&](const TVector &trial) { return is_step_feasible(x, trial); });
             }
             m_current.alpha = rate;
 
@@ -552,6 +554,12 @@ namespace polysolve::nonlinear
                 step_along(x, rate, delta_x, x1);
                 if (objFunc.after_line_search_custom_operation(x, x1))
                     objFunc.solution_changed(x1);
+                if (!is_step_feasible(x, x1))
+                {
+                    objFunc.solution_changed(x);
+                    m_status = Status::LineSearchFailed;
+                    log_and_throw_error(m_logger, "Accepted step violates the solver constraints");
+                }
                 x = x1;
             }
 

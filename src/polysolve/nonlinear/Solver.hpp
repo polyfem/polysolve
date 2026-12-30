@@ -105,6 +105,9 @@ namespace polysolve::nonlinear
         }
 
     protected:
+        virtual double maximum_step_size(const TVector &, const TVector &) const { return std::numeric_limits<double>::infinity(); }
+        virtual bool is_step_feasible(const TVector &, const TVector &) const { return true; }
+
         /// Whether an optimization convergence criterion may terminate at x.
         virtual bool is_convergence_allowed(const TVector &x) const { return true; }
 

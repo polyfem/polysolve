@@ -30,6 +30,9 @@ namespace polysolve::nonlinear::line_search
             step_along(x, step_size, delta_x, m_trial_x);
             const TVector &new_x = m_trial_x;
 
+            if (!is_trial_feasible(new_x))
+                continue;
+
             try
             {
                 POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "solution changed - constraint set update in LS", constraint_set_update_time, m_logger);

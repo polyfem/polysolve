@@ -1426,3 +1426,35 @@ TEST_CASE("audit-cpu-hybrid-parameter-types", "[audit][linear]")
     CHECK((A * audit_solve(*solver, A, b) - b).norm() < 1e-6);
 }
 #endif
+
+TEST_CASE("audit-part3-box-step-feasibility", "[audit][solver]")
+{
+    const std::string method = GENERATE("L-BFGS-B", "MMA");
+    const double initial_alpha = GENERATE(0.5, 1.0, 2.0);
+    const double move = GENERATE(-1.0, 0.1);
+    const bool filtered = GENERATE(false, true);
+    class BoundedEnergy : public AuditQuadratic
+    {
+    public:
+        BoundedEnergy() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Constant(1, 2)) {}
+        double value(const Vector &x) override
+        {
+            REQUIRE(x(0) >= lower);
+            REQUIRE(x(0) <= upper);
+            return AuditQuadratic::value(x);
+        }
+        double lower = 0, upper = 1;
+    } problem;
+    if (move >= 0) { problem.lower = 0.4; problem.upper = 0.6; }
+    auto solver = BoxConstraintSolver::create(
+        {{"solver", method}, {"max_iterations", 1}, {"allow_out_of_iterations", true},
+         {"box_constraints", {{"bounds", {0.0, 1.0}}, {"max_change", move}}},
+         {"line_search", {{"method", "None"}, {"default_init_step_size", initial_alpha}}}},
+        {}, 1, audit_logger());
+    if (filtered)
+        solver->set_direction_filter([](const Vector &, Vector &d) { d *= 4; });
+    Vector x = Vector::Constant(1, 0.5);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(x(0) > 0.5);
+    CHECK(x(0) <= problem.upper);
+}

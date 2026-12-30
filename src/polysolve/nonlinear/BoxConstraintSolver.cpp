@@ -173,6 +173,32 @@ namespace polysolve::nonlinear
         return change;
     }
 
+    double BoxConstraintSolver::maximum_step_size(const TVector &x, const TVector &direction) const
+    {
+        if (direction.size() != x.size() || !direction.allFinite())
+            return 0;
+        const TVector lower = get_lower_bound(x), upper = get_upper_bound(x);
+        long double cap = std::numeric_limits<double>::infinity();
+        for (Eigen::Index i = 0; i < x.size(); ++i)
+        {
+            if (direction[i] > 0)
+                cap = std::min(cap, (static_cast<long double>(upper[i]) - x[i]) / direction[i]);
+            else if (direction[i] < 0)
+                cap = std::min(cap, (static_cast<long double>(lower[i]) - x[i]) / direction[i]);
+        }
+        double result = static_cast<double>(std::max(0.0L, cap));
+        if (result > cap)
+            result = std::nextafter(result, 0.0);
+        return result;
+    }
+
+    bool BoxConstraintSolver::is_step_feasible(const TVector &x, const TVector &trial) const
+    {
+        return trial.size() == x.size() && trial.allFinite()
+            && (trial.array() >= get_lower_bound(x).array()).all()
+            && (trial.array() <= get_upper_bound(x).array()).all();
+    }
+
     void BoxConstraintSolver::add_constraint(const std::shared_ptr<Problem> &constraint)
     {
         for (auto &strategy : m_strategies)

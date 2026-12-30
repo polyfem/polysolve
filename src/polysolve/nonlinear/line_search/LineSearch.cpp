@@ -115,8 +115,11 @@ namespace polysolve::nonlinear::line_search
     double LineSearch::line_search(
         const TVector &x,
         const TVector &delta_x,
-        Problem &objFunc)
+        Problem &objFunc,
+        const double maximum_step_size,
+        std::function<bool(const TVector &)> feasible)
     {
+        m_feasible = std::move(feasible);
         m_solution = x; // the caller has already told the problem about x
         m_validated_step = -1;
         LineSearchState state{objFunc, x, m_trial_x, m_solution};
@@ -144,7 +147,9 @@ namespace polysolve::nonlinear::line_search
                 return NaN;
             }
 
-            step_size = default_init_step_size;
+            if (std::isnan(maximum_step_size) || maximum_step_size <= 0)
+                return NaN;
+            step_size = std::min(default_init_step_size, maximum_step_size);
 
             // TODO: removed feature
             // objFunc.heuristic_max_step(delta_x);
@@ -205,9 +210,11 @@ namespace polysolve::nonlinear::line_search
         step_along(x, step_size, delta_x, m_trial_x);
         // The energy can depend on what solution_changed computes. The descent search has called it at
         // its last step, but it is skipped for a zero gradient.
-        if (std::isfinite(step_size) && (m_solution.size() != m_trial_x.size() || m_solution != m_trial_x))
+        if (std::isfinite(step_size) && is_trial_feasible(m_trial_x)
+            && (m_solution.size() != m_trial_x.size() || m_solution != m_trial_x))
             change_solution(objFunc, m_trial_x);
         const bool valid_endpoint = std::isfinite(step_size)
+                                    && is_trial_feasible(m_trial_x)
                                     && (step_size == m_validated_step || objFunc.is_step_valid(x, m_trial_x));
         const double cur_energy = valid_endpoint ? objFunc(m_trial_x) : NaN;
         if (!valid_endpoint || !std::isfinite(cur_energy))
@@ -252,7 +259,7 @@ namespace polysolve::nonlinear::line_search
         // Find step that does not result in nan or infinite energy
         while (step_size > current_min_step_size() && cur_iter < current_max_step_size_iter())
         {
-            if (!objFunc.is_step_valid(x, new_x) || !std::isfinite(objFunc(new_x)))
+            if (!is_trial_feasible(new_x) || !objFunc.is_step_valid(x, new_x) || !std::isfinite(objFunc(new_x)))
             {
                 step_size *= rate;
                 step_along(x, step_size, delta_x, new_x);
@@ -298,7 +305,7 @@ namespace polysolve::nonlinear::line_search
         // fraction of the segment. Unlike switching the FPU to FE_DOWNWARD
         // around the multiply, this does not depend on the compiler honoring
         // the rounding mode (no FENV_ACCESS or -frounding-math needed).
-        step_size = product_rounded_down(step_size, max_step_size);
+        step_size = product_rounded_down(step_size, std::min(1.0, max_step_size));
 
         return step_size;
     }

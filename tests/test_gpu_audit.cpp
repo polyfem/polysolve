@@ -2,6 +2,7 @@
 #include <polysolve/linear/Solver.hpp>
 #include <cmath>
 #include <stdexcept>
+#include <vector>
 
 // These regressions require the corresponding GPU backend and a CUDA device.
 // They are intentionally separate from the CPU audit regressions.
@@ -51,6 +52,50 @@ TEST_CASE("gpu-audit-cudss-refactorization", "[gpu-audit][gpu][linear][cudss]")
     solver->factorize(A);
     solver->solve(b, x);
     CHECK((A * x - b).norm() < 1e-10);
+}
+#endif
+
+#ifdef POLYSOLVE_WITH_MAS
+namespace
+{
+    polysolve::StiffnessMatrix gpu_mas_matrix(int n, int block_size)
+    {
+        std::vector<Eigen::Triplet<double>> entries;
+        for (int i = 0; i < n; ++i)
+        {
+            entries.emplace_back(i, i, 4);
+            if (i + block_size < n)
+            {
+                entries.emplace_back(i, i + block_size, -1);
+                entries.emplace_back(i + block_size, i, -1);
+            }
+        }
+        polysolve::StiffnessMatrix A(n, n);
+        A.setFromTriplets(entries.begin(), entries.end());
+        return A;
+    }
+}
+
+TEST_CASE("gpu-audit-mas-small-rhs", "[gpu-audit][gpu][linear][mas]")
+{
+    using namespace polysolve;
+    const int block_size = GENERATE(1, 2, 3);
+    const double rhs_scale = GENERATE(1.0, 1e-12);
+    const int n = 40 * block_size;
+    const StiffnessMatrix A = gpu_mas_matrix(n, block_size);
+    const Eigen::VectorXd expected = rhs_scale * Eigen::VectorXd::LinSpaced(n, -1, 1);
+    const Eigen::VectorXd b = A * expected;
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(n);
+    auto solver = linear::Solver::create("MAS", "");
+    solver->set_block_size(block_size);
+    solver->set_parameters({{"MAS", {{"max_iter", 100}, {"absolute_tolerance", 0},
+                                      {"relative_tolerance", 1e-8}, {"use_preconditioned_residual_norm", false}}}});
+    solver->analyze_pattern(A, n);
+    solver->factorize(A);
+    REQUIRE_NOTHROW(solver->solve(b, x));
+    REQUIRE(x.allFinite());
+    CHECK((A * x - b).norm() / b.norm() < 1e-7);
+    CHECK((x - expected).norm() / expected.norm() < 1e-7);
 }
 #endif
 

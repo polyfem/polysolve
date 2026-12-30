@@ -12,6 +12,7 @@
 #include <cuda/std/cmath>
 #include <cuda/std/span>
 #include <cuda/std/optional>
+#include <cuda/std/limits>
 
 #include <chrono>
 #include <stdexcept>
@@ -40,9 +41,9 @@ namespace polysolve::linear
             return std::chrono::duration<double>(clock::now() - begin).count();
         }
 
-        /// Device scalar devision num / denom.
-        /// Defaults to zero when denom is small because we only check termination condition every 10
-        /// PCG iterations and beta should be zero if we already arrive at solution.
+        /// Device scalar division num / denom. Small nonzero inner products
+        /// remain valid at small RHS scales. Only 0/0 is a zero update after
+        /// exact convergence; other zero divisors signal numerical breakdown.
         void scalar_division(
             ctd::span<const double> num,
             ctd::span<const double> denom,
@@ -50,7 +51,8 @@ namespace polysolve::linear
             CudaRuntime rt)
         {
             auto op = [num, denom, out] __device__(int) {
-                out[0] = (ctd::abs(denom[0]) < 1e-20) ? 0.0 : (num[0] / denom[0]);
+                out[0] = denom[0] != 0 ? num[0] / denom[0]
+                                      : (num[0] == 0 ? 0.0 : ctd::numeric_limits<double>::quiet_NaN());
             };
             cub::DeviceFor::Bulk(1, op, rt.stream.get());
         }

@@ -141,7 +141,7 @@ namespace polysolve::linear
             block3_solver_.factorize(Ain);
             return;
         }
-        assert(precond_num_ > 0);
+        assert(precond_num_ >= 0);
 
         int numRows = Ain.rows();
 
@@ -242,7 +242,7 @@ namespace polysolve::linear
     template <int BLOCK_SIZE>
     void AMGCL_Block<BLOCK_SIZE>::factorize(const StiffnessMatrix &Ain)
     {
-        assert(precond_num_ > 0);
+        assert(precond_num_ >= 0);
 
         int numRows = Ain.rows();
 

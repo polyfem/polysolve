@@ -15,6 +15,7 @@
 #include <polysolve/JSONUtils.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 #include <memory>
@@ -73,6 +74,29 @@ namespace
         Vector last_x;
         int begins = 0, ends = 0;
     };
+}
+
+TEST_CASE("audit-part3-raw-gradient-before-norm", "[audit][solver]")
+{
+    const bool boxed = GENERATE(false, true);
+    const double invalid = GENERATE(std::numeric_limits<double>::infinity(),
+                                    -std::numeric_limits<double>::infinity(),
+                                    std::numeric_limits<double>::quiet_NaN());
+    class InvalidGradient : public AuditQuadratic
+    {
+    public:
+        InvalidGradient(double invalid) : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)), invalid(invalid) {}
+        void gradient(const Vector &, Vector &g) override { g = Vector::Constant(1, invalid); }
+        double grad_norm(const Vector &, NormType) const override { return 0; }
+        double invalid;
+    } problem(invalid);
+    json params = {{"solver", boxed ? "L-BFGS-B" : "GradientDescent"},
+                   {"box_constraints", {{"bounds", {0.0, 1.0}}}}};
+    auto solver = boxed ? BoxConstraintSolver::create(params, {}, 1, audit_logger())
+                        : Solver::create(params, {}, 1, audit_logger());
+    Vector x = Vector::Constant(1, invalid < 0 ? 1 : 0);
+    CHECK_THROWS(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NanEncountered);
 }
 
 TEST_CASE("audit-mma-constraint-jacobian", "[audit][solver]")
@@ -351,7 +375,7 @@ TEST_CASE("audit-line-search-callback-state", "[audit][solver]")
         }
         int mode;
     } problem(mode);
-    auto solver = Solver::create({{"solver", "GradientDescent"}}, {}, 1, audit_logger());
+    auto solver = Solver::create({{"solver", "GradientDescent"}, {"line_search", {{"method", "None"}}}}, {}, 1, audit_logger());
     auto search = solver->line_search();
     search->set_is_final_strategy(true);
     search->reset_times();
@@ -927,6 +951,33 @@ TEST_CASE("audit-mma-default-tolerances", "[audit][solver]")
     CHECK((x - Vector::Constant(n, 2)).norm() < 1e-9);
 }
 
+TEST_CASE("audit-mma-nonfinite-gradient-at-bound", "[audit][solver]")
+{
+    const int invalid_kind = GENERATE(0, 1, 2);
+    const double invalid_gradient = invalid_kind == 0 ? std::numeric_limits<double>::quiet_NaN()
+                                   : invalid_kind == 1 ? std::numeric_limits<double>::infinity()
+                                                       : -std::numeric_limits<double>::infinity();
+    class InvalidGradientProblem : public AuditQuadratic
+    {
+    public:
+        explicit InvalidGradientProblem(double component)
+            : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)), component(component) {}
+        void gradient(const Vector &, Vector &grad) override { grad = Vector::Constant(1, component); }
+        double component;
+    } problem(invalid_gradient);
+    auto solver = BoxConstraintSolver::create({{"solver", "MMA"}, {"line_search", {{"method", "None"}}},
+                                              {"box_constraints", {{"bounds", {-2.0, 2.0}}}}},
+                                             {}, 1, audit_logger());
+    Vector x = Vector::Constant(1, invalid_kind == 2 ? 2.0 : -2.0);
+    // Projection can clip +/- infinity to the current bound, producing a
+    // false zero KKT residual. An invalid derivative cannot certify stationarity.
+    Vector gradient;
+    problem.gradient(x, gradient);
+    CHECK(std::isnan(dynamic_cast<BoxConstraintSolver &>(*solver).compute_grad_norm(problem, x, gradient)));
+    CHECK_THROWS(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::NanEncountered);
+}
+
 TEST_CASE("audit-lbfgs-nonconvex-valley", "[audit][solver]")
 {
     class Rosenbrock : public AuditQuadratic
@@ -1227,5 +1278,433 @@ TEST_CASE("audit-amgcl-block-size-after-parameters", "[audit][linear]")
     json info;
     solver->get_info(info);
     CHECK(info["num_iterations"].get<int>() <= 2);
+}
+#endif
+
+TEST_CASE("audit-line-search-endpoint-cached-state", "[audit][solver]")
+{
+    // The energy only depends on what solution_changed computed, as in problems that cache their state.
+    // The no-search method must still synchronize and validate its shortened endpoint.
+    class CachedStateProblem : public AuditQuadratic
+    {
+    public:
+        CachedStateProblem() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)) {}
+        void solution_changed(const Vector &x) override { state = x(0); }
+        double value(const Vector &) override
+        {
+            return state > 0.4 && state < 0.6 ? std::numeric_limits<double>::infinity() : 0.5 * state * state;
+        }
+        double max_step_size(const Vector &, const Vector &) override { return 0.5; }
+        double state = 0;
+    } problem;
+    auto solver = Solver::create({{"solver", "GradientDescent"}}, {}, 1, audit_logger());
+    auto search = solver->line_search();
+    search->set_is_final_strategy(true);
+    search->reset_times();
+    CHECK(std::isnan(search->line_search(Vector::Zero(1), Vector::Ones(1), problem)));
+    CHECK(problem.state == 0);
+}
+
+TEST_CASE("audit-fem-no-primal-unknowns-left", "[audit][linear]")
+{
+    // Every unknown of the first block is a zero column, so the reduced system has a first block of size 0.
+    for (const std::string name : {"AMGCL", "Hypre", "CPUHybrid", "Eigen::SimplicialLDLT"})
+    {
+        const auto names = linear::Solver::available_solvers();
+        if (std::find(names.begin(), names.end(), name) == names.end())
+            continue;
+        INFO(name);
+        StiffnessMatrix A(2, 2);
+        A.insert(1, 1) = 2;
+        A.makeCompressed();
+        Eigen::VectorXd b = Eigen::Vector2d(0, 2), x = Eigen::VectorXd::Zero(2);
+        auto solver = linear::Solver::create(name, "");
+        REQUIRE_NOTHROW(linear::dirichlet_solve(*solver, A, b, {}, x, 1, "", false, true));
+        CHECK((x - Eigen::Vector2d(0, 1)).norm() < 1e-8);
+    }
+}
+
+TEST_CASE("audit-linear-validation-is-optional", "[audit][solver]")
+{
+    const json linear_params = {{"solver", "Eigen::SimplicialLDLT"}, {"unknown", 1}};
+    const auto create = [&](const bool strict) {
+        return Solver::create({{"solver", "Newton"}}, linear_params, 1, audit_logger(), strict);
+    };
+    CHECK_THROWS(create(true));
+    CHECK_NOTHROW(create(false)); // the flag did not reach the linear solver
+}
+
+TEST_CASE("audit-saddle-point-from-json", "[audit][linear]")
+{
+    const int n = 36, m = 9;
+    StiffnessMatrix A(n + m, n + m);
+    {
+        std::vector<Eigen::Triplet<double>> t;
+        const StiffnessMatrix laplacian = audit_grid(6);
+        for (int k = 0; k < n; ++k)
+            for (StiffnessMatrix::InnerIterator it(laplacian, k); it; ++it)
+                t.emplace_back(it.row(), it.col(), it.value());
+        for (int k = 0; k < m; ++k)
+        {
+            t.emplace_back(n + k, 4 * k, 1);
+            t.emplace_back(4 * k, n + k, 1);
+        }
+        A.setFromTriplets(t.begin(), t.end());
+    }
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(n + m, 1, 2) * 1e3;
+    const auto solve = [&](const json &parameters, const int first_block, Eigen::VectorXd &x) {
+        auto solver = linear::Solver::create({{"solver", "SaddlePointSolver"}, {"SaddlePointSolver", parameters}}, audit_logger());
+        solver->analyze_pattern(A, first_block);
+        solver->factorize(A);
+        x.setZero(b.size());
+        solver->solve(b, x);
+        json info;
+        solver->get_info(info);
+        return info;
+    };
+    Eigen::VectorXd x;
+    const json info = solve(json::object(), n, x);
+    CHECK((A * x - b).norm() < 1e-8);
+    CHECK(info["final_res_norm"].get<double>() == Approx((A * x - b).norm() / b.norm()).margin(1e-14));
+    CHECK(solve({{"max_iter", 1}}, n, x)["num_iterations"] == 1);
+    CHECK_THROWS_AS(solve(json::object(), 0, x), std::invalid_argument);
+}
+
+#if defined(POLYSOLVE_WITH_HYPRE) || defined(POLYSOLVE_WITH_CPU_HYBRID)
+TEST_CASE("audit-amg-block-mapping-and-theta", "[audit][linear]")
+{
+    // Anisotropic: which neighbors are strong depends on theta
+    const int side = 24, n = side * side;
+    StiffnessMatrix A = audit_grid(side);
+    for (int k = 0; k < A.outerSize(); ++k)
+        for (StiffnessMatrix::InnerIterator it(A, k); it; ++it)
+            if (std::abs(it.row() - it.col()) == side)
+                it.valueRef() = -0.35;
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(n, 1, 2);
+    for (const std::string name : {"Hypre", "CPUHybrid"})
+    {
+        const auto names = linear::Solver::available_solvers();
+        if (std::find(names.begin(), names.end(), name) == names.end())
+            continue;
+        INFO(name);
+        const auto solve = [&](const double theta) {
+            auto solver = linear::Solver::create({{"solver", name}, {name, {{"theta", theta}}}}, audit_logger());
+            const Eigen::VectorXd x = audit_solve(*solver, A, b);
+            CHECK((A * x - b).norm() < 1e-6 * b.norm());
+            json info;
+            solver->get_info(info);
+            CHECK(info["final_res_norm"].get<double>() == Approx((A * x - b).norm() / b.norm()).margin(1e-13));
+            return x;
+        };
+        CHECK((solve(0.25) - solve(0.95)).norm() > 0); // it was ignored
+
+        auto solver = linear::Solver::create(name, "");
+        solver->set_block_size(2);
+        Eigen::VectorXi mapping(n - 1);
+        for (int i = 0; i < n - 1; ++i)
+            mapping[i] = i % 2;
+        solver->set_block_mapping(mapping); // too short: it was read past its end
+        CHECK_THROWS_AS(audit_solve(*solver, A, b), std::invalid_argument);
+        mapping.conservativeResize(n);
+        mapping[n - 1] = 2; // not a function
+        solver->set_block_mapping(mapping);
+        CHECK_THROWS_AS(audit_solve(*solver, A, b), std::invalid_argument);
+        mapping[n - 1] = 1;
+        solver->set_block_mapping(mapping);
+        CHECK((A * audit_solve(*solver, A, b) - b).norm() < 1e-6 * b.norm());
+    }
+}
+#endif
+
+#ifdef POLYSOLVE_WITH_CPU_HYBRID
+TEST_CASE("audit-cpu-hybrid-parameter-types", "[audit][linear]")
+{
+    auto solver = linear::Solver::create("CPUHybrid", "");
+    CHECK_THROWS_AS(solver->set_parameters({{"CPUHybrid", {{"max_iter", "ten"}}}}), std::invalid_argument); // it aborted
+    const StiffnessMatrix A = audit_laplacian(50);
+    const Eigen::VectorXd b = Eigen::VectorXd::Ones(50);
+    CHECK((A * audit_solve(*solver, A, b) - b).norm() < 1e-6);
+}
+#endif
+
+TEST_CASE("audit-part3-box-step-feasibility", "[audit][solver]")
+{
+    const std::string method = GENERATE("L-BFGS-B", "MMA");
+    const double initial_alpha = GENERATE(0.5, 1.0, 2.0);
+    const double move = GENERATE(-1.0, 0.1);
+    const bool filtered = GENERATE(false, true);
+    class BoundedEnergy : public AuditQuadratic
+    {
+    public:
+        BoundedEnergy() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Constant(1, 2)) {}
+        double value(const Vector &x) override
+        {
+            REQUIRE(x(0) >= lower);
+            REQUIRE(x(0) <= upper);
+            return AuditQuadratic::value(x);
+        }
+        double lower = 0, upper = 1;
+    } problem;
+    if (move >= 0) { problem.lower = 0.4; problem.upper = 0.6; }
+    auto solver = BoxConstraintSolver::create(
+        {{"solver", method}, {"max_iterations", 1}, {"allow_out_of_iterations", true},
+         {"box_constraints", {{"bounds", {0.0, 1.0}}, {"max_change", move}}},
+         {"line_search", {{"method", "None"}, {"default_init_step_size", initial_alpha}}}},
+        {}, 1, audit_logger());
+    if (filtered)
+        solver->set_direction_filter([](const Vector &, Vector &d) { d *= 4; });
+    Vector x = Vector::Constant(1, 0.5);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(x(0) > 0.5);
+    CHECK(x(0) <= problem.upper);
+}
+
+TEST_CASE("audit-part3-saddle-singular-approximate-schur", "[audit][linear]")
+{
+    const bool direct = GENERATE(false, true);
+    linear::SaddlePointSolver solver;
+    if (direct)
+        solver.set_parameters({{"symmetric_solver_name", "Eigen::SparseLU"}, {"asymmetric_solver_name", "Eigen::SparseLU"}});
+    Matrix A(3, 3);
+    A << 1, 0.5, 1, 0.5, 1, 0, 1, 0, 1;
+    REQUIRE(std::abs(A.determinant()) > 0.1);
+    REQUIRE(A.topLeftCorner(2, 2).llt().info() == Eigen::Success);
+    StiffnessMatrix sparse = A.sparseView();
+    solver.analyze_pattern(sparse, 2);
+    Vector b = Vector::Ones(3), x = Vector::Zero(3);
+    CHECK_THROWS([&] { solver.factorize(sparse); solver.solve(b, x); }());
+    // Failure must not poison subsequent valid factorizations and solves.
+    A(2, 2) = 0;
+    sparse = A.sparseView();
+    solver.analyze_pattern(sparse, 2);
+    solver.factorize(sparse);
+    REQUIRE_NOTHROW(solver.solve(b, x));
+    CHECK((A * x - b).norm() < 1e-8);
+}
+
+TEST_CASE("audit-part3-general-constraint-support", "[audit][solver]")
+{
+    for (const std::string method : {"L-BFGS-B", "MMA"})
+    {
+        INFO(method);
+        auto solver = BoxConstraintSolver::create(
+            {{"solver", method}, {"line_search", {{"method", "None"}}},
+             {"box_constraints", {{"bounds", {0.0, 2.0}}}}}, {}, 1, audit_logger());
+        auto &boxed = dynamic_cast<BoxConstraintSolver &>(*solver);
+        auto constraint = std::make_shared<AuditLinearConstraint>(Vector::Ones(1), 0.2);
+        if (method == "MMA")
+            CHECK_NOTHROW(boxed.add_constraint(constraint));
+        else
+            CHECK_THROWS_AS(boxed.add_constraint(constraint), std::invalid_argument);
+        CHECK_THROWS_AS(boxed.add_constraint(nullptr), std::invalid_argument);
+    }
+}
+
+TEST_CASE("audit-part3-stationary-line-search-contract", "[audit][solver]")
+{
+    const std::string method = GENERATE("Armijo", "Backtracking", "RobustArmijo", "ResidualBacktracking", "None");
+    AuditCachedQuadratic problem(Matrix::Identity(1, 1), Vector::Zero(1));
+    auto solver = Solver::create({{"solver", "GradientDescent"}, {"line_search", {{"method", method}}}}, {}, 1, audit_logger());
+    Vector x = Vector::Zero(1), direction = Vector::Ones(1);
+    problem.solution_changed(x);
+    const double alpha = solver->line_search()->line_search(x, direction, problem);
+    if (method == "None")
+    {
+        CHECK(alpha == 1);
+        CHECK(problem.last_x == direction);
+    }
+    else
+    {
+        CHECK(std::isnan(alpha));
+        CHECK(problem.last_x == x);
+    }
+    CHECK(problem.begins == 1);
+    CHECK(problem.ends == 1);
+}
+
+TEST_CASE("audit-part3-stationary-adam-momentum", "[audit][solver]")
+{
+    class StationaryMomentum : public AuditQuadratic
+    {
+    public:
+        StationaryMomentum() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)) {}
+        void post_step(const PostStepData &data) override
+        {
+            if (data.iter_num > 0)
+                CHECK(value(data.x) < 1e-24);
+        }
+    } problem;
+    auto solver = Solver::create(
+        {{"solver", "ADAM"}, {"ADAM", {{"alpha", 1 + 1e-8}}},
+         {"first_grad_norm_tol", 0}, {"grad_norm_tol", 0}, {"x_delta_tol", 0},
+         {"max_iterations", 2}, {"allow_out_of_iterations", true},
+         {"line_search", {{"method", "Armijo"}}}}, {}, 1, audit_logger());
+    Vector x = Vector::Ones(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(std::abs(x(0)) < 1e-12);
+}
+
+TEST_CASE("audit-part3-norm-selection-and-overrides", "[audit][solver]")
+{
+    const NormType norm = GENERATE(NormType::EUCLIDEAN, NormType::L2, NormType::Linf);
+    AuditQuadratic problem(Matrix::Identity(2, 2), Vector::Zero(2));
+    const Vector g = Vector::Constant(2, 0.8);
+    const double expected = norm == NormType::Linf ? 0.8 : std::sqrt(1.28);
+    CHECK(problem.grad_norm(g, norm) == Approx(expected));
+    CHECK(problem.step_norm(g, norm) == Approx(expected));
+    CHECK(problem.grad_norm(Vector(), norm) == 0);
+    CHECK(problem.step_norm(Vector(), norm) == 0);
+    for (const std::string method : {"L-BFGS-B", "MMA"})
+    {
+        const std::string norm_name = norm == NormType::Linf ? "Linf" : norm == NormType::L2 ? "L2" : "Euclidean";
+        auto solver = BoxConstraintSolver::create(
+            {{"solver", method}, {"norm_type", norm_name}, {"line_search", {{"method", "None"}}},
+             {"box_constraints", {{"bounds", {-2.0, 2.0}}}}}, {}, 1, audit_logger());
+        CHECK(solver->compute_grad_norm(problem, Vector::Zero(2), g) == Approx(expected));
+        class Weighted : public AuditQuadratic
+        {
+        public:
+            Weighted() : AuditQuadratic(Matrix::Identity(2, 2), Vector::Zero(2)) {}
+            double grad_norm(const Vector &g, NormType) const override { return 3 * g.norm(); }
+        } weighted;
+        CHECK(solver->compute_grad_norm(weighted, Vector::Zero(2), g) == Approx(3 * g.norm()));
+    }
+}
+
+TEST_CASE("audit-part3-newton-model-revision", "[audit][solver]")
+{
+    class ChangingQuadratic : public AuditQuadratic
+    {
+    public:
+        ChangingQuadratic() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Ones(1)) {}
+        bool is_residual() const override { return true; }
+        void post_step(const PostStepData &data) override
+        {
+            if (data.iter_num == 1)
+                H(0, 0) = 4;
+        }
+    } problem;
+    const json strategy = {{"type", "RegularizedNewton"}, {"residual_tolerance", 1e-5},
+                           {"reg_weight_min", 1e-8}, {"reg_weight_max", 1e8}, {"reg_weight_inc", 10.0}};
+    auto solver = Solver::create(
+        {{"solver", json::array({strategy})}, {"x_delta_tol", 0}, {"max_iterations", 2},
+         {"allow_out_of_iterations", true}, {"line_search", {{"method", "None"}}}},
+        {{"solver", "Eigen::SparseLU"}}, 1, audit_logger());
+    int filter_calls = 0;
+    solver->set_direction_filter([&](const Vector &, Vector &d) {
+        if (filter_calls++ < 2) d.setZero(); // freeze the direction and projected gradient once
+    });
+    Vector x = Vector::Zero(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(x(0) == Approx(4 / (4 + 1e-8)));
+
+    class CountingQuadratic : public AuditQuadratic
+    {
+    public:
+        CountingQuadratic() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Ones(1)) {}
+        void hessian(const Vector &x, THessian &h) override { ++assemblies; AuditQuadratic::hessian(x, h); }
+        int assemblies = 0;
+    } counted;
+    RegularizedNewton newton(true, false, {{"RegularizedNewton", strategy}},
+                             {{"solver", "Eigen::SparseLU"}}, 1, audit_logger(), NormType::L2);
+    newton.reset(1);
+    Vector direction = Vector::Zero(1), g = -Vector::Ones(1), origin = Vector::Zero(1);
+    REQUIRE(newton.compute_update_direction(counted, origin, g, direction));
+    REQUIRE(newton.handle_error());
+    REQUIRE(newton.compute_update_direction(counted, origin, g, direction));
+    newton.compute_newton_decrement(counted, origin, direction);
+    CHECK(counted.assemblies == 1); // retry/decrement reuse survives
+    counted.H(0, 0) = 4;
+    newton.begin_iteration();
+    REQUIRE(newton.compute_update_direction(counted, origin, g, direction));
+    CHECK(counted.assemblies == 2);
+    CHECK(direction(0) == Approx(1 / (4 + 1e-7)));
+}
+
+TEST_CASE("audit-part3-mma-constraint-revision", "[audit][solver]")
+{
+    class CountingConstraint : public AuditLinearConstraint
+    {
+    public:
+        CountingConstraint() : AuditLinearConstraint(Vector::Ones(1), 1) {}
+        double value(const Vector &x) override { ++evaluations; return AuditLinearConstraint::value(x); }
+        int evaluations = 0;
+    };
+    auto constraint = std::make_shared<CountingConstraint>();
+    class ChangingObjective : public AuditQuadratic
+    {
+    public:
+        ChangingObjective(std::shared_ptr<CountingConstraint> c)
+            : AuditQuadratic(Matrix::Identity(1, 1), Vector::Ones(1)), constraint(c) {}
+        void post_step(const PostStepData &data) override
+        {
+            if (data.iter_num == 1) { center.setZero(); constraint->offset = -1; }
+        }
+        std::shared_ptr<CountingConstraint> constraint;
+    } problem(constraint);
+    auto solver = BoxConstraintSolver::create(
+        {{"solver", "MMA"}, {"grad_norm_tol", 1e-5}, {"x_delta_tol", 0},
+         {"max_iterations", 2}, {"allow_out_of_iterations", true},
+         {"box_constraints", {{"bounds", {-2.0, 2.0}}}}, {"line_search", {{"method", "None"}}}},
+        {}, 1, audit_logger());
+    dynamic_cast<BoxConstraintSolver &>(*solver).add_constraint(constraint);
+    solver->set_direction_filter([](const Vector &, Vector &d) { d.setZero(); });
+    Vector x = Vector::Zero(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->status() == Status::IterationLimit);
+    CHECK(constraint->evaluations == 3); // once per iterate, shared by KKT and subproblem
+    CHECK(constraint->AuditLinearConstraint::value(x) == 1);
+
+    MMA strategy(json::object(), 1, audit_logger());
+    strategy.reset(1);
+    constraint->offset = 1;
+    strategy.add_constraint(constraint);
+    Vector grad = -Vector::Ones(1), lower = -2 * Vector::Ones(1), upper = 2 * Vector::Ones(1), direction;
+    REQUIRE(strategy.compute_boxed_update_direction(problem, x, grad, lower, upper, direction));
+    auto second = std::make_shared<AuditLinearConstraint>(-Vector::Ones(1), 0.5);
+    strategy.add_constraint(second); // the existing auxiliary model has the old count
+    REQUIRE(strategy.compute_boxed_update_direction(problem, x, grad, lower, upper, direction));
+    CHECK(direction.allFinite());
+    CHECK(std::isfinite(strategy.lagrangian_stationarity(x, grad, lower, upper)));
+}
+
+#ifdef POLYSOLVE_WITH_HYPRE
+TEST_CASE("audit-part3-newton-default-block-mapping", "[audit][solver]")
+{
+    class MappedQuadratic : public AuditQuadratic
+    {
+    public:
+        MappedQuadratic(int n, bool explicit_mapping)
+            : AuditQuadratic(4 * Matrix::Identity(n, n), Vector::LinSpaced(n, 1, 2)), explicit_mapping(explicit_mapping)
+        {
+            for (int i = 1; i < n; ++i)
+                H(i - 1, i) = H(i, i - 1) = -1;
+        }
+        Eigen::VectorXi block_mapping() const override
+        {
+            if (!explicit_mapping) return Eigen::VectorXi();
+            Eigen::VectorXi mapping(center.size());
+            for (int i = 0; i < mapping.size(); ++i) mapping[i] = i < mapping.size() / 2 ? 0 : 1;
+            return mapping;
+        }
+        bool explicit_mapping;
+    };
+    const json params = {{"Newton", {{"residual_tolerance", 1e-7}}}};
+    const json linear_params = {{"solver", "Hypre"}, {"Hypre", {{"tolerance", 1e-12}}}};
+    Newton reused(true, params, linear_params, 1, audit_logger(), NormType::L2, 2);
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        const int n = attempt == 2 ? 8 : 6;
+        MappedQuadratic problem(n, attempt == 0);
+        Vector x = Vector::Zero(n), grad, direction = Vector::Zero(n), fresh_direction = Vector::Zero(n);
+        problem.gradient(x, grad);
+        reused.reset(n);
+        REQUIRE(reused.compute_update_direction(problem, x, grad, direction));
+        Newton fresh(true, params, linear_params, 1, audit_logger(), NormType::L2, 2);
+        fresh.reset(n);
+        REQUIRE(fresh.compute_update_direction(problem, x, grad, fresh_direction));
+        CHECK((direction - fresh_direction).norm() < 1e-8);
+        CHECK((direction - problem.center).norm() < 1e-8);
+    }
 }
 #endif

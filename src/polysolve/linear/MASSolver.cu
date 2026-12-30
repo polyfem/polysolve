@@ -257,8 +257,8 @@ namespace polysolve::linear
             CuSparseVec y_desc(*Ap_);
             size_t workspace_size = 0;
 
-            cusparseSetStream(cusparse_handle_.raw, rt.stream.get());
-            cusparseSpMV_bufferSize(
+            check_cusparse(cusparseSetStream(cusparse_handle_.raw, rt.stream.get()));
+            check_cusparse(cusparseSpMV_bufferSize(
                 cusparse_handle_.raw,
                 CUSPARSE_OPERATION_NON_TRANSPOSE,
                 &alpha,
@@ -268,7 +268,7 @@ namespace polysolve::linear
                 y_desc.raw,
                 CUDA_R_64F,
                 CUSPARSE_SPMV_ALG_DEFAULT,
-                &workspace_size);
+                &workspace_size));
 
             spmv_workspace_ = safe_alloc<char>(workspace_size, rt, "cusparse_workspace");
         }
@@ -280,8 +280,8 @@ namespace polysolve::linear
             CuSparseConstVec x_desc(x);
             CuSparseVec y_desc(y);
 
-            cusparseSetStream(cusparse_handle_.raw, rt.stream.get());
-            cusparseSpMV(
+            check_cusparse(cusparseSetStream(cusparse_handle_.raw, rt.stream.get()));
+            check_cusparse(cusparseSpMV(
                 cusparse_handle_.raw,
                 CUSPARSE_OPERATION_NON_TRANSPOSE,
                 &alpha,
@@ -291,7 +291,7 @@ namespace polysolve::linear
                 y_desc.raw,
                 CUDA_R_64F,
                 CUSPARSE_SPMV_ALG_DEFAULT,
-                spmv_workspace_->data());
+                spmv_workspace_->data()));
         }
 
         void factorize(const StiffnessMatrix &A)
@@ -455,7 +455,7 @@ namespace polysolve::linear
 
             if (view.rows.size() != (view.dim + 1)
                 || view.cols.size() != view.non_zeros
-                || view.vals.size() != block_size * view.non_zeros)
+                || view.vals.size() != size_t(block_size) * view.non_zeros)
             {
                 return false;
             }

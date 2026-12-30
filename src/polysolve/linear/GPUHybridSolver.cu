@@ -354,6 +354,7 @@ namespace polysolve::linear
 
     void GPUHybridSolver::solve(const Ref<const VectorXd> b, Ref<VectorXd> x)
     {
+        check_block_mapping(block_mapping_, dimension_, b.size());
         const HypreDeviceScope hypre_scope;
 
         thrust::device_vector<double> d_x(x.size());
@@ -390,6 +391,7 @@ namespace polysolve::linear
 
             HYPRE_BoomerAMGCreate(&precond);
             HypreBoomerAMG_SetDefaultOptions(precond);
+            HYPRE_BoomerAMGSetStrongThreshold(precond, theta);
             if (dimension_ > 1)
             {
                 HypreBoomerAMG_SetElasticityOptions(
@@ -399,8 +401,6 @@ namespace polysolve::linear
 
                 if (block_mapping_.size() > 0)
                 {
-                    assert(block_mapping_.size() == b.size());
-
                     // HYPRE_MEMORY_DEVICE is the active memory location here (see the
                     // constructor), so the array must live on the GPU. Build it on the
                     // host first, then copy it over with HYPRE's own allocator/copy so
@@ -429,7 +429,9 @@ namespace polysolve::linear
             thrust::device_vector<double> buffer(d_x.size());
             matmul(d_x, buffer);
             vector_add(-1.0, d_b, buffer);
-            final_res_norm = sqrt(dot(buffer, buffer));
+            // Relative to the right-hand side, as the other solvers report it
+            const double rhs_norm = sqrt(dot(d_b, d_b));
+            final_res_norm = sqrt(dot(buffer, buffer)) / (rhs_norm > 0 ? rhs_norm : 1.);
 
             thrust::copy(d_x.begin(), d_x.end(), x.data());
 

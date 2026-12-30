@@ -44,10 +44,10 @@ namespace polysolve::linear::mas
                 mat_dim = mats.mat_dim;
                 mat_storage_size = mats.mat_storage_size;
 
-                int scalar_offset = 0;
+                size_t scalar_offset = 0;
                 for (int i = 0; i < MAS_LEVEL_COUNT; ++i)
                 {
-                    int level_size = mats.matrix_counts[i] * mats.mat_storage_size;
+                    size_t level_size = size_t(mats.matrix_counts[i]) * mats.mat_storage_size;
                     matrix_per_level[i] =
                         ctd::span<double>(mats.data->data() + scalar_offset, level_size);
                     scalar_offset += level_size;
@@ -391,7 +391,7 @@ namespace polysolve::linear::mas
             auto cco_num_per_bank_summed =
                 safe_alloc<int>(max_bank_per_level, rt, "MAS coarse_space cco_num_per_bank_summed");
             auto coarse_space_map =
-                safe_alloc<int>(real_node_num * MAS_MAX_COARSE_LEVEL, rt, "MAS coarse_space map");
+                safe_alloc<int>(size_t(real_node_num) * MAS_MAX_COARSE_LEVEL, rt, "MAS coarse_space map");
 
             // Build coarse map level 0.
             int grid_num = div_round_up(padded_node_num, 128);
@@ -515,14 +515,14 @@ namespace polysolve::linear::mas
                 }
 
                 int padded_j = real_to_padded[j];
-                int block_offset = nz * block_size;
+                size_t block_offset = size_t(nz) * block_size;
                 // Padded space matrices.
                 if (padded_i / BANK_SIZE == padded_j / BANK_SIZE)
                 {
                     int mat_id = padded_i / BANK_SIZE;
                     int scalar_i_root = (padded_i % BANK_SIZE) * mat_in.block_dim;
                     int scalar_j_root = (padded_j % BANK_SIZE) * mat_in.block_dim;
-                    double *mat = mat_out.matrix_per_level[0].data() + mat_id * mat_out.mat_storage_size;
+                    double *mat = mat_out.matrix_per_level[0].data() + size_t(mat_id) * mat_out.mat_storage_size;
                     for (int bi = 0; bi < mat_in.block_dim; ++bi)
                     {
                         for (int bj = 0; bj < mat_in.block_dim; ++bj)
@@ -558,7 +558,7 @@ namespace polysolve::linear::mas
                     int mat_id = cco_i / BANK_SIZE;
                     int scalar_i_root = (cco_i % BANK_SIZE) * mat_in.block_dim;
                     int scalar_j_root = (cco_j % BANK_SIZE) * mat_in.block_dim;
-                    double *mat = mat_out.matrix_per_level[lv + 1].data() + mat_id * mat_out.mat_storage_size;
+                    double *mat = mat_out.matrix_per_level[lv + 1].data() + size_t(mat_id) * mat_out.mat_storage_size;
                     for (int bi = 0; bi < mat_in.block_dim; ++bi)
                     {
                         for (int bj = 0; bj < mat_in.block_dim; ++bj)
@@ -789,7 +789,7 @@ namespace polysolve::linear::mas
 
             int mat_id = tid / mat_dim;
             int row = tid % mat_dim;
-            double *mat = mats + mat_id * mat_storage_size;
+            double *mat = mats + size_t(mat_id) * mat_storage_size;
             double *diag = mat + index_upper_mat(mat_dim, row, row);
             if (*diag == 0.0)
             {
@@ -804,7 +804,7 @@ namespace polysolve::linear::mas
         {
             int mat_idx = blockIdx.x;
             constexpr int STORAGE = N * (N + 1) / 2;
-            double *d_A = d_matrices + mat_idx * STORAGE;
+            double *d_A = d_matrices + size_t(mat_idx) * STORAGE;
 
             __shared__ double s_A[STORAGE];
             __shared__ double s_col[N];
@@ -959,7 +959,7 @@ namespace polysolve::linear::mas
             }
 
             out.data = safe_alloc<double>(
-                out.total_matrix_num * out.mat_storage_size,
+                size_t(out.total_matrix_num) * out.mat_storage_size,
                 0.0,
                 rt,
                 "MAS coarse_matrices");

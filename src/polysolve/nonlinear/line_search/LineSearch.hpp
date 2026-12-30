@@ -1,6 +1,8 @@
 #pragma once
 
 #include <polysolve/nonlinear/Problem.hpp>
+#include <functional>
+#include <limits>
 
 namespace spdlog
 {
@@ -22,15 +24,19 @@ namespace polysolve::nonlinear::line_search
         LineSearch(const json &params, spdlog::logger &m_logger);
         virtual ~LineSearch() = default;
 
-        /// @brief 
+        /// @brief Find an admissible step along the current descent direction.
         /// @param x Current input vector (n x 1)
         /// @param x_delta Current descent direction (n x 1)
         /// @param objFunc Objective function
-        /// @return 
+        /// @param maximum_step_size Upper bound on the scalar step size.
+        /// @param feasible Optional predicate restricting admissible trial vectors.
+        /// @return Accepted step size, or NaN if the line search fails.
         double line_search(
             const TVector &x,
             const TVector &x_delta,
-            Problem &objFunc);
+            Problem &objFunc,
+            double maximum_step_size = std::numeric_limits<double>::infinity(),
+            std::function<bool(const TVector &)> feasible = {});
 
         /// @brief Dispatch function for creating appropriate subclass
         /// @param params JSON of solver parameters
@@ -81,6 +87,8 @@ namespace polysolve::nonlinear::line_search
         bool track_info = true;
 
     protected:
+        bool is_trial_feasible(const TVector &trial) const { return !m_feasible || m_feasible(trial); }
+
         /// @brief Compute step size to use during line search 
         /// @param x Current input (n x 1)
         /// @param delta_x Current step direction (n x 1)
@@ -120,6 +128,8 @@ namespace polysolve::nonlinear::line_search
         double m_validated_step = -1;   ///< Step size compute_descent_step_size found valid and finite
 
     private:
+        std::function<bool(const TVector &)> m_feasible;
+
         /// @brief Compute step size that avoids nan/infinite energy
         /// @param x Current input (n x 1)
         /// @param delta_x Current step direction (n x 1)

@@ -18,7 +18,8 @@
             "AMGCL",
             "MAS",
             "CPUHybrid",
-            "GPUHybrid"
+            "GPUHybrid",
+            "SaddlePointSolver"
         ],
         "doc": "Settings for the linear solver."
     },
@@ -54,7 +55,8 @@
             "Eigen::MINRES",
             "MAS",
             "CPUHybrid",
-            "GPUHybrid"
+            "GPUHybrid",
+            "SaddlePointSolver"
         ]
     },
     {
@@ -723,5 +725,29 @@
         "default": false,
         "type": "bool",
         "doc": "Apply subspace correction additively. "
+    },
+    {
+        "pointer": "/SaddlePointSolver",
+        "default": null,
+        "type": "object",
+        "optional": [
+            "max_iter",
+            "tolerance"
+        ],
+        "doc": "Settings for the saddle point solver, for symmetric systems [A B; B^T C] with A positive definite. The size of A is the precond_num given to analyze_pattern."
+    },
+    {
+        "pointer": "/SaddlePointSolver/max_iter",
+        "default": 50,
+        "type": "int",
+        "min": 1,
+        "doc": "Maximum number of iterations."
+    },
+    {
+        "pointer": "/SaddlePointSolver/tolerance",
+        "default": 1e-8,
+        "type": "float",
+        "min": 0,
+        "doc": "Stop when the norm of the residual is below this (absolute)."
     }
 ]

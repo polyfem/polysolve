@@ -91,7 +91,7 @@
         "pointer": "/norm_type",
         "default": "L2",
         "type": "string",
-        "doc": "Norm selector passed to Problem norm and rescaling callbacks for stopping criteria. The base Problem implementation uses the Euclidean vector norm; override its callbacks to provide problem-specific L2 or Linf behavior.",
+        "doc": "Norm selector passed to Problem norm and rescaling callbacks for stopping criteria. The base Problem uses the vector two-norm for Euclidean and L2, and the maximum absolute component for Linf. Override its callbacks for application-specific weighting.",
         "options": [
             "Euclidean",
             "L2",

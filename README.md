@@ -77,6 +77,8 @@ For repeated solves, reuse the symbolic analysis while the sparsity pattern stay
 
 `Solver::available_solvers()` and `Solver::available_preconds()` report the backends and preconditioners compiled into the library. The JSON factory validates parameters, injects defaults, and configures the selected backend. Pass the logger by reference and keep it alive while using the solver. Linear solve statistics can be retrieved with `get_info(json&)`; their contents depend on the backend.
 
+`SaddlePointSolver` handles symmetric block systems `[A B; B^T C]` with positive definite `A`. Pass the size of `A` as the second argument to `analyze_pattern`; its settings are included in the generated linear parameter reference.
+
 When built with `POLYSOLVE_WITH_MPI=ON`, Hypre distributes CPU rows across [nano-mpi](https://github.com/danielepanozzo/nano-mpi) ranks, which are threads of the calling process. `NANOMPI_NUM_RANKS` controls their count; no `mpirun` is needed. GPU support requires a CUDA-enabled build and an available GPU backend.
 
 ## Nonlinear optimization in C++
@@ -131,11 +133,11 @@ int main()
 }
 ```
 
-The two JSON objects configure nonlinear optimization and its inner linear solves separately. The characteristic length argument is used by strategies that scale their updates. Stopping norms and their rescaling can be customized through `Problem` callbacks; the base problem uses Euclidean vector norms.
+The two JSON objects configure nonlinear optimization and its inner linear solves separately. The characteristic length argument is used by strategies that scale their updates. Stopping norms and their rescaling can be customized through `Problem` callbacks. The base problem uses the vector two-norm for `Euclidean` and `L2`, and the maximum absolute component for `Linf`.
 
-For simulation objectives, `solution_changed`, `is_step_valid`, `max_step_size`, and the line-search callbacks let the problem maintain state and restrict admissible steps. `post_step` receives iteration information. `stop(x)` requests termination when it returns true; `callback(state, x)` requests termination when it returns false.
+For simulation objectives, `solution_changed`, `is_step_valid`, `max_step_size`, and the line-search callbacks let the problem maintain state and restrict admissible steps. `post_step` runs before the next objective evaluation, so it can update an adaptive objective. Its `PostStepData::grad` is the gradient at the start of the accepted step (zero for the initial callback), rather than at the new point. `stop(x)` requests termination when it returns true; `callback(state, x)` requests termination when it returns false.
 
-Use `polysolve::nonlinear::BoxConstraintSolver::create` from [BoxConstraintSolver.hpp](src/polysolve/nonlinear/BoxConstraintSolver.hpp) for L-BFGS-B or MMA. Bounds are either `[lower, upper]` shared by all variables or `[lower_bounds, upper_bounds]` containing one value per variable. Check `status()` and `info()` when interpreting termination, especially if you allow iteration exhaustion or enable stopping criteria other than the gradient norm.
+Use `polysolve::nonlinear::BoxConstraintSolver::create` from [BoxConstraintSolver.hpp](src/polysolve/nonlinear/BoxConstraintSolver.hpp) for L-BFGS-B or MMA. Bounds are either `[lower, upper]` shared by all variables or `[lower_bounds, upper_bounds]` containing one value per variable. General inequality constraints added with `add_constraint` are supported by MMA; L-BFGS-B supports box constraints only. Check `status()` and `info()` when interpreting termination, especially if you allow iteration exhaustion or enable stopping criteria other than the gradient norm.
 
 ## Example Python Usage
 

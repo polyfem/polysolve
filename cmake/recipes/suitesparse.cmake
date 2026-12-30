@@ -90,8 +90,14 @@ function(suitesparse_import_target)
     # ignore_package(Metis)
 
     # Bypass SuiteSpars's check_function_exists() calls, as they do not work with non-imported targets
-    set(HAVE_BLAS_NO_UNDERSCORE ON)
-    set(HAVE_BLAS_UNDERSCORE OFF)
+    # MKL and Accelerate have the names with and without an underscore, the others only those with it.
+    if(TARGET mkl::mkl OR APPLE)
+        set(HAVE_BLAS_NO_UNDERSCORE ON)
+        set(HAVE_BLAS_UNDERSCORE OFF)
+    else()
+        set(HAVE_BLAS_NO_UNDERSCORE OFF)
+        set(HAVE_BLAS_UNDERSCORE ON)
+    endif()
 
     # SuiteSparse is composed of multiple libraries. If LGPL is enabled, we need to build shared
     # libraries to comply with the license. If GPL is enabled, it is the user's responsibility to

@@ -65,22 +65,21 @@ namespace polysolve::mixed_integer
             }
         }
 
-        // Symmetric up to rounding errors: average the two sides
-        double max_value = 0, max_asymmetry = 0;
+        // Compare each pair locally: an unrelated stiff diagonal must not
+        // license changing a nonsymmetric block. Normalize before subtracting
+        // so the comparison also works near the limits of double.
         for (Index p = 0; p < m_A.nonZeros(); ++p)
         {
-            max_value = std::max(max_value, std::abs(values[p]));
-            max_asymmetry = std::max(max_asymmetry, std::abs(values[p] - values[m_transpose[p]]));
+            const double a = values[p], b = values[m_transpose[p]];
+            const double scale = std::max(std::abs(a), std::abs(b));
+            if (scale > 0 && std::abs(a / scale - b / scale) > 1e-8)
+                throw std::invalid_argument("[mixed_integer] the matrix is not symmetric at an off-diagonal pair; store both triangles");
         }
-        if (max_asymmetry > 1e-8 * max_value)
-            throw std::invalid_argument(
-                "[mixed_integer] the matrix is not symmetric (max |A_ij - A_ji| = " + std::to_string(max_asymmetry)
-                + ", max |A_ij| = " + std::to_string(max_value) + "); store both triangles");
         for (Index p = 0; p < m_A.nonZeros(); ++p)
         {
             const Index q = m_transpose[p];
             if (p < q)
-                values[p] = values[q] = 0.5 * (values[p] + values[q]);
+                values[p] = values[q] = values[p] + 0.5 * (values[q] - values[p]);
         }
 
         m_original_values.assign(values, values + m_A.nonZeros());

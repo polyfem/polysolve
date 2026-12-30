@@ -38,47 +38,48 @@ namespace polysolve::nonlinear
             const double characteristic_length,
             spdlog::logger &logger,
             const NormType norm_type,
-            const int dimension)
+            const int dimension,
+            const bool strict_validation)
         {
             if (solver_name == "BFGS")
             {
                 return std::make_shared<BFGS>(
                     solver_params, linear_solver_params,
-                    characteristic_length, logger, dimension);
+                    characteristic_length, logger, dimension, strict_validation);
             }
 
             else if (solver_name == "DenseNewton" || solver_name == "dense_newton")
             {
-                return std::make_shared<Newton>(false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                return std::make_shared<Newton>(false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
             }
             else if (solver_name == "DenseProjectedNewton")
             {
-                return std::make_shared<ProjectedNewton>(false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                return std::make_shared<ProjectedNewton>(false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
             }
             else if (solver_name == "DenseRegularizedNewton")
             {
-                return std::make_shared<RegularizedNewton>(false, false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                return std::make_shared<RegularizedNewton>(false, false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
             }
             else if (solver_name == "DenseRegularizedProjectedNewton")
             {
-                return std::make_shared<RegularizedNewton>(false, true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                return std::make_shared<RegularizedNewton>(false, true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
             }
 
             else if (solver_name == "Newton" || solver_name == "SparseNewton" || solver_name == "sparse_newton")
             {
-                return std::make_shared<Newton>(true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                return std::make_shared<Newton>(true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
             }
             else if (solver_name == "ProjectedNewton")
             {
-                return std::make_shared<ProjectedNewton>(true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                return std::make_shared<ProjectedNewton>(true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
             }
             else if (solver_name == "RegularizedNewton")
             {
-                return std::make_shared<RegularizedNewton>(true, false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                return std::make_shared<RegularizedNewton>(true, false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
             }
             else if (solver_name == "RegularizedProjectedNewton")
             {
-                return std::make_shared<RegularizedNewton>(true, true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                return std::make_shared<RegularizedNewton>(true, true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
             }
 
             else if (solver_name == "LBFGS" || solver_name == "L-BFGS")
@@ -142,7 +143,7 @@ namespace polysolve::nonlinear
             for (const auto &j : solver_params["solver"])
             {
                 const std::string solver_name = j["type"];
-                solver->add_strategy(create_solver(solver_name, j, linear_solver_params, characteristic_length, logger, norm_type, dimension));
+                solver->add_strategy(create_solver(solver_name, j, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation));
             }
         }
         else
@@ -151,19 +152,19 @@ namespace polysolve::nonlinear
 
             if (solver_name == "DenseNewton" || solver_name == "dense_newton")
             {
-                auto n = Newton::create_solver(false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                auto n = Newton::create_solver(false, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
                 for (auto &s : n)
                     solver->add_strategy(s);
             }
             else if (solver_name == "Newton" || solver_name == "SparseNewton" || solver_name == "sparse_newton")
             {
-                auto n = Newton::create_solver(true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension);
+                auto n = Newton::create_solver(true, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation);
                 for (auto &s : n)
                     solver->add_strategy(s);
             }
             else
             {
-                solver->add_strategy(create_solver(solver_name, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension));
+                solver->add_strategy(create_solver(solver_name, solver_params, linear_solver_params, characteristic_length, logger, norm_type, dimension, strict_validation));
             }
 
             if (solver_name != "GradientDescent" && solver_name != "gradient_descent")
@@ -297,6 +298,8 @@ namespace polysolve::nonlinear
         if (m_track_info)
             update_solver_info(objFunc(x));
         objFunc.post_step(PostStepData(m_current.iterations, solver_info, x, grad));
+        for (auto &strategy : m_strategies)
+            strategy->begin_iteration();
 
         do
         {
@@ -326,6 +329,13 @@ namespace polysolve::nonlinear
                 objFunc.gradient(x, grad);
             }
 
+            // Projection and custom norms can hide invalid raw derivatives.
+            if (grad.size() != x.size() || !grad.allFinite())
+            {
+                m_status = Status::NanEncountered;
+                log_and_throw_error(m_logger, "[{}][{}] Gradient has invalid size or non-finite entries; stopping", descent_strategy_name(), m_line_search->name());
+            }
+
             {
                 POLYSOLVE_SCOPED_STOPWATCH_IF(m_track_info, "verify gradient", grad_time, m_logger);
                 verify_gradient(objFunc, x, grad);
@@ -342,7 +352,7 @@ namespace polysolve::nonlinear
                 m_current.relGradNorm = m_current.gradNorm / initial_grad_norm;
             }
 
-            if (std::isnan(m_current.gradNorm))
+            if (!std::isfinite(m_current.gradNorm))
             {
                 m_status = Status::NanEncountered;
                 log_and_throw_error(m_logger, "[{}][{}] Gradient is nan; stopping", descent_strategy_name(), m_line_search->name());
@@ -518,7 +528,9 @@ namespace polysolve::nonlinear
             double rate;
             {
                 POLYSOLVE_SCOPED_STOPWATCH_IF(m_track_info, "line search", line_search_time, m_logger);
-                rate = m_line_search->line_search(x, delta_x, objFunc);
+                rate = m_line_search->line_search(x, delta_x, objFunc,
+                    maximum_step_size(x, delta_x),
+                    [&](const TVector &trial) { return is_step_feasible(x, trial); });
             }
             m_current.alpha = rate;
 
@@ -541,9 +553,15 @@ namespace polysolve::nonlinear
 
             {
                 TVector &x1 = m_next_x;
-                x1 = x + rate * delta_x;
+                step_along(x, rate, delta_x, x1);
                 if (objFunc.after_line_search_custom_operation(x, x1))
                     objFunc.solution_changed(x1);
+                if (!is_step_feasible(x, x1))
+                {
+                    objFunc.solution_changed(x);
+                    m_status = Status::LineSearchFailed;
+                    log_and_throw_error(m_logger, "Accepted step violates the solver constraints");
+                }
                 x = x1;
             }
 
@@ -591,6 +609,8 @@ namespace polysolve::nonlinear
             if (m_track_info)
                 update_solver_info(energy);
             objFunc.post_step(PostStepData(m_current.iterations, solver_info, x, grad));
+            for (auto &strategy : m_strategies)
+                strategy->begin_iteration();
         } while (m_status == Status::Continue);
 
         if (stop_watch)

@@ -94,7 +94,7 @@ namespace polysolve::nonlinear
         for (const auto &strategy : m_strategies)
             if (const auto mma = std::dynamic_pointer_cast<MMA>(strategy))
             {
-                const double stationarity = mma->lagrangian_stationarity(x, grad, min, max);
+                const double stationarity = mma->lagrangian_stationarity(x, grad, min, max, &objFunc, m_norm_type);
                 // Complementarity cannot go below the accuracy of the dual solve of MMA: only count what exceeds it.
                 const double complementarity = mma->complementarity_violation(x);
                 if (complementarity <= std::max(constraint_tol_, mma->complementarity_accuracy()))
@@ -102,7 +102,7 @@ namespace polysolve::nonlinear
                 return std::max(stationarity, complementarity); // in this order, a NaN stationarity is kept
             }
 
-        return ((x - grad).cwiseMax(min).cwiseMin(max) - x).norm();
+        return objFunc.grad_norm((x - grad).cwiseMax(min).cwiseMin(max) - x, m_norm_type);
         // Eigen::VectorXd proj_grad = grad;
         // for (int i = 0; i < x.size(); i++)
         // 	if (x(i) < min(i) + 1e-14 || x(i) > max(i) - 1e-14)
@@ -173,11 +173,43 @@ namespace polysolve::nonlinear
         return change;
     }
 
+    double BoxConstraintSolver::maximum_step_size(const TVector &x, const TVector &direction) const
+    {
+        if (direction.size() != x.size() || !direction.allFinite())
+            return 0;
+        const TVector lower = get_lower_bound(x), upper = get_upper_bound(x);
+        long double cap = std::numeric_limits<double>::infinity();
+        for (Eigen::Index i = 0; i < x.size(); ++i)
+        {
+            if (direction[i] > 0)
+                cap = std::min(cap, (static_cast<long double>(upper[i]) - x[i]) / direction[i]);
+            else if (direction[i] < 0)
+                cap = std::min(cap, (static_cast<long double>(lower[i]) - x[i]) / direction[i]);
+        }
+        double result = static_cast<double>(std::max(0.0L, cap));
+        if (result > cap)
+            result = std::nextafter(result, 0.0);
+        return result;
+    }
+
+    bool BoxConstraintSolver::is_step_feasible(const TVector &x, const TVector &trial) const
+    {
+        return trial.size() == x.size() && trial.allFinite()
+            && (trial.array() >= get_lower_bound(x).array()).all()
+            && (trial.array() <= get_upper_bound(x).array()).all();
+    }
+
     void BoxConstraintSolver::add_constraint(const std::shared_ptr<Problem> &constraint)
     {
+        if (!constraint)
+            throw std::invalid_argument("A general inequality constraint must not be null");
+        if (m_strategies.empty())
+            throw std::invalid_argument("General inequality constraints require an MMA strategy");
+        for (const auto &strategy : m_strategies)
+            if (!std::dynamic_pointer_cast<MMA>(strategy))
+                throw std::invalid_argument("General inequality constraints are only supported by MMA; " + strategy->name() + " supports box bounds only");
         for (auto &strategy : m_strategies)
-            if (strategy->name() == "MMA")
-                std::dynamic_pointer_cast<MMA>(strategy)->add_constraint(constraint);
+            std::dynamic_pointer_cast<MMA>(strategy)->add_constraint(constraint);
     }
 
 } // namespace polysolve::nonlinear

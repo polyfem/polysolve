@@ -15,15 +15,33 @@ namespace polysolve::nonlinear
     {
         Superclass::reset(ndof);
         mma.reset();
+        begin_iteration();
+    }
+
+    void MMA::begin_iteration()
+    {
+        constraints_cached_ = false;
         constraints_x_.resize(0);
+    }
+
+    void MMA::add_constraint(const std::shared_ptr<Problem> &constraint)
+    {
+        if (!constraint)
+            throw std::invalid_argument("An MMA constraint must not be null");
+        constraints_.push_back(constraint);
+        // MMAAux fixes its constraint count at construction. Preserve registered
+        // constraints, but rebuild the auxiliary model for the new layout.
+        mma.reset();
+        begin_iteration();
     }
 
     void MMA::evaluate_constraints(const TVector &x) const
     {
         // The stopping criteria and the subproblem use the same values: with PDE constraints,
         // each evaluation can cost a forward and an adjoint solve.
-        if (constraints_x_.size() == x.size() && constraints_x_ == x && constraint_values_.size() == constraints_.size())
+        if (constraints_cached_ && constraints_x_.size() == x.size() && constraints_x_ == x && constraint_values_.size() == constraints_.size())
             return;
+        constraints_cached_ = false;
         constraints_x_.resize(0); // in case of exceptions
         constraint_values_.resize(constraints_.size());
         constraint_gradients_.resize(x.size(), constraints_.size());
@@ -36,6 +54,7 @@ namespace polysolve::nonlinear
             constraint_gradients_.col(i) = gradient;
         }
         constraints_x_ = x;
+        constraints_cached_ = true;
     }
 
     double MMA::constraint_violation(const TVector &x) const
@@ -62,7 +81,8 @@ namespace polysolve::nonlinear
     }
 
     double MMA::lagrangian_stationarity(const TVector &x, const TVector &grad,
-                                        const TVector &lower_bound, const TVector &upper_bound) const
+                                        const TVector &lower_bound, const TVector &upper_bound,
+                                        const Problem *problem, const NormType norm_type) const
     {
         TVector lagrangian_grad = grad;
         if (mma && !constraints_.empty())
@@ -70,9 +90,14 @@ namespace polysolve::nonlinear
             evaluate_constraints(x);
             lagrangian_grad += constraint_gradients_ * multipliers();
         }
+        // Projection would clip infinities to finite bounds and could turn an
+        // invalid derivative into an apparently stationary point.
+        if (!lagrangian_grad.allFinite())
+            return std::numeric_limits<double>::quiet_NaN();
         // Projection encodes the box-bound normal cone in Lagrangian stationarity.
         // A NaN in any of the gradients propagates to the norm, and stops the solver.
-        return ((x - lagrangian_grad).cwiseMax<Eigen::PropagateNaN>(lower_bound).cwiseMin<Eigen::PropagateNaN>(upper_bound) - x).norm();
+        const TVector projected = (x - lagrangian_grad).cwiseMax<Eigen::PropagateNaN>(lower_bound).cwiseMin<Eigen::PropagateNaN>(upper_bound) - x;
+        return problem ? problem->grad_norm(projected, norm_type) : projected.norm();
     }
 
     bool MMA::compute_boxed_update_direction(

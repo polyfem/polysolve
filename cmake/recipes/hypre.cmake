@@ -40,11 +40,10 @@ endif()
 if (POLYSOLVE_WITH_MPI)
     include(nanompi)
     set(HYPRE_ENABLE_MPI          ON  CACHE INTERNAL "" FORCE)
-    set(HYPRE_ENABLE_THREAD_LOCAL ON  CACHE INTERNAL "" FORCE)
 else()
     set(HYPRE_ENABLE_MPI          OFF CACHE INTERNAL "" FORCE)
-    set(HYPRE_ENABLE_THREAD_LOCAL OFF CACHE INTERNAL "" FORCE)
 endif()
+set(HYPRE_ENABLE_THREAD_LOCAL ON CACHE INTERNAL "" FORCE)
 
 # HYPRE unconditionally defines an "uninstall" target, which conflicts with other buggy libraries
 # as modern cmake requires unique target name. This is a hacky workaround until upstream is fixed.

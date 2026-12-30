@@ -37,6 +37,9 @@ namespace polysolve::linear
         virtual void analyze_pattern(const StiffnessMatrix &A, const int precond_num) override { precond_num_ = precond_num; }
 
         // Factorize system matrix
+        /// A must be symmetric with an SPD first block. The approximate Schur
+        /// block C - B^T diag(A)^{-1} B must admit the configured inner solve;
+        /// invertibility of the full matrix alone does not guarantee this.
         virtual void factorize(const StiffnessMatrix &A) override;
 
         // Solve the linear system Ax = b
@@ -70,6 +73,7 @@ namespace polysolve::linear
 
         double final_res_norm_ = 0;
         int num_iterations_ = 0;
+        bool factorized_ = false;
     };
 
 } // namespace polysolve::linear

@@ -265,7 +265,6 @@ namespace polysolve::linear
         if (cuHandle) cusolverDnDestroy(cuHandle);
         if (stream) cudaStreamDestroy(stream);
 
-        cudaDeviceReset();
     }
 
 } // namespace polysolve::linear

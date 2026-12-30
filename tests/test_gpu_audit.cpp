@@ -123,4 +123,29 @@ TEST_CASE("gpu-audit-cusolver-numerical-status", "[gpu-audit][gpu][linear][cusol
     CHECK_THROWS_AS(solver->factorize_dense(Eigen::MatrixXd::Zero(2, 3)), std::invalid_argument);
     CHECK_THROWS_AS(solver->solve(b, x), std::logic_error);
 }
+
+TEST_CASE("gpu-audit-cusolver-instance-isolation", "[gpu-audit][gpu][linear][cusolver]")
+{
+    using namespace polysolve;
+    const std::string destroyed_backend = GENERATE("cuSolverDN", "cuSolverDN_float");
+    const std::string retained_backend = GENERATE("cuSolverDN", "cuSolverDN_float");
+    auto retained = linear::Solver::create(retained_backend, "");
+    Eigen::MatrixXd A(3, 3);
+    A << 4, 1, 0, 1, 3, 1, 0, 1, 2;
+    const Eigen::VectorXd expected = (Eigen::VectorXd(3) << 1, -2, 3).finished();
+    const Eigen::VectorXd b = A * expected;
+    retained->factorize_dense(A);
+    {
+        auto destroyed = linear::Solver::create(destroyed_backend, "");
+        destroyed->factorize_dense(2 * A);
+        Eigen::VectorXd temporary = Eigen::VectorXd::Zero(3);
+        REQUIRE_NOTHROW(destroyed->solve(b, temporary));
+    }
+    // Destroying an independent solver must not reset the shared CUDA device.
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(3);
+    REQUIRE_NOTHROW(retained->solve(b, x));
+    const double tolerance = retained_backend == "cuSolverDN_float" ? 2e-6 : 1e-12;
+    CHECK((A * x - b).norm() / b.norm() < tolerance);
+    CHECK((x - expected).norm() / expected.norm() < tolerance);
+}
 #endif

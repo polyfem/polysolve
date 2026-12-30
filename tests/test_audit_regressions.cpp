@@ -736,3 +736,29 @@ TEST_CASE("audit-unavailable-spectrum", "[audit][linear]")
         CHECK(std::isnan(spectrum(i)));
 }
 #endif
+
+TEST_CASE("audit-fallback-iteration-count", "[audit][solver]")
+{
+    class IndefiniteProblem : public AuditQuadratic
+    {
+    public:
+        IndefiniteProblem() : AuditQuadratic(-Matrix::Identity(1, 1), Vector::Zero(1)) {}
+        void hessian(const Vector &x, THessian &hessian) override
+        {
+            ++newton_attempts;
+            AuditQuadratic::hessian(x, hessian);
+        }
+        int newton_attempts = 0;
+    } problem;
+    const json params = {{"solver", "Newton"}, {"Newton", {{"use_psd_projection", false}, {"reg_weight_min", 0}}},
+                         {"iterations_per_strategy", 1}, {"max_iterations", 3}, {"allow_out_of_iterations", true},
+                         {"line_search", {{"method", "None"}}}};
+    auto solver = Solver::create(params, {{"solver", "Eigen::SimplicialLDLT"}}, 1, audit_logger());
+    Vector x = Vector::Ones(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    // Newton points uphill for this concave quadratic, so each accepted step
+    // is gradient descent. A one-step fallback budget retries Newton each time.
+    CHECK(problem.newton_attempts == 3);
+    CHECK(x(0) == Approx(8));
+    CHECK(solver->status() == Status::IterationLimit);
+}

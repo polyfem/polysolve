@@ -545,6 +545,7 @@ namespace polysolve::nonlinear
             // if the strategy got changed, we start counting
             if (m_descent_strategy != previous_strategy)
                 current_strategy_iter = 0;
+            ++current_strategy_iter;
             // if we did enough lower strategy, we revert back to normal
             if (m_descent_strategy != 0 && current_strategy_iter >= m_iter_per_strategy[m_descent_strategy])
             {
@@ -561,7 +562,6 @@ namespace polysolve::nonlinear
             }
 
             previous_strategy = m_descent_strategy;
-            ++current_strategy_iter;
 
             // -----------
             // Post update

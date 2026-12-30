@@ -145,21 +145,35 @@ namespace polysolve::linear
     namespace
     {
 
+        // Call f(row, column, value) on the entries of K to give to Pardiso, in order. The diagonal
+        // entry of every row is one of them even if K does not store it: Pardiso requires it for
+        // the symmetric types, and may not terminate without it.
+        template <typename Function>
+        void forEachEntry(const StiffnessMatrix &K, bool upperOnly, const Function &f)
+        {
+            for (int r = 0; r < K.rows(); ++r)
+            {
+                bool has_diagonal = false;
+                for (StiffnessMatrix::InnerIterator it(K, r); it; ++it)
+                {
+                    const int c = it.index();
+                    if (upperOnly && c < r)
+                        continue;
+                    if (c > r && !has_diagonal)
+                        f(r, r, 0.);
+                    has_diagonal = has_diagonal || c >= r;
+                    f(r, c, it.value());
+                }
+                if (!has_diagonal)
+                    f(r, r, 0.);
+            }
+        }
+
         // Count number of non-zeros
         int countNonZeros(const StiffnessMatrix &K, bool upperOnly)
         {
             int count = 0;
-            for (int r = 0; r < K.rows(); ++r)
-            {
-                for (StiffnessMatrix::InnerIterator it(K, r); it; ++it)
-                {
-                    const int c = it.index();
-                    if (!upperOnly || r <= c)
-                    {
-                        ++count;
-                    }
-                }
-            }
+            forEachEntry(K, upperOnly, [&](int, int, double) { ++count; });
             return count;
         }
 
@@ -167,36 +181,18 @@ namespace polysolve::linear
         void computeIndices(const StiffnessMatrix &K, Eigen::VectorXi &ia, Eigen::VectorXi &ja, bool upperOnly)
         {
             int count = 0;
-            for (int r = 0; r < K.rows(); ++r)
-            {
-                ia(r) = count;
-                for (StiffnessMatrix::InnerIterator it(K, r); it; ++it)
-                {
-                    const int c = it.index();
-                    if (!upperOnly || r <= c)
-                    {
-                        ja(count++) = c;
-                    }
-                }
-            }
-            ia.tail<1>()[0] = count;
+            ia.setZero();
+            forEachEntry(K, upperOnly, [&](int r, int c, double) {
+                ja(count++) = c;
+                ia(r + 1) = count;
+            });
         }
 
         // Compute non-zero coefficients and put them in 'a'
         void computeCoeffs(const StiffnessMatrix &K, Eigen::VectorXd &a, bool upperOnly)
         {
             int count = 0;
-            for (int r = 0; r < K.rows(); ++r)
-            {
-                for (StiffnessMatrix::InnerIterator it(K, r); it; ++it)
-                {
-                    const int c = it.index();
-                    if (!upperOnly || r <= c)
-                    {
-                        a(count++) = it.value();
-                    }
-                }
-            }
+            forEachEntry(K, upperOnly, [&](int, int, double v) { a(count++) = v; });
         }
 
     } // anonymous namespace

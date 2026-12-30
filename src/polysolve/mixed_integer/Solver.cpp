@@ -154,6 +154,13 @@ namespace polysolve::mixed_integer
                 "[mixed_integer] integer variable index out of range [0, " + std::to_string(n) + ")");
         const size_t num_integers = free_integers.size();
 
+        // The tolerances of the iterative levels are relative to the largest entry of the right-hand
+        // side or, for a zero one, to the largest change that moving a variable by 1 makes to its equation.
+        m_residual_scale = max_abs(b);
+        if (m_residual_scale == 0)
+            for (int i = 0; i < n; ++i)
+                m_residual_scale = std::max(m_residual_scale, std::abs(system.diagonal(i)));
+
         NearestRounding nearest;
         RoundingPolicy &rounding_policy = policy ? *policy : nearest;
 
@@ -365,7 +372,7 @@ namespace polysolve::mixed_integer
                 diverged = true;
                 break;
             }
-            if (std::abs(e) > m_local_tolerance)
+            if (std::abs(e) > m_local_tolerance * m_residual_scale)
             {
                 const double diagonal = system.diagonal(k);
                 if (!(diagonal > 0))
@@ -399,7 +406,7 @@ namespace polysolve::mixed_integer
         const int n = system.size();
 
         Eigen::VectorXd r = b - A * x;
-        if (max_abs(r) <= m_cg_tolerance)
+        if (max_abs(r) <= m_cg_tolerance * m_residual_scale)
             return true;
 
         Eigen::VectorXd inverse_diagonal(n);
@@ -426,12 +433,12 @@ namespace polysolve::mixed_integer
             r -= alpha * Ap;
             ++m_cg_iterations;
 
-            if (max_abs(r) <= m_cg_tolerance)
+            if (max_abs(r) <= m_cg_tolerance * m_residual_scale)
             {
                 // The recurrence drifts from the true residual: check it, and restart from it
                 // if it is not converged after all.
                 r = b - A * x;
-                if (max_abs(r) <= m_cg_tolerance)
+                if (max_abs(r) <= m_cg_tolerance * m_residual_scale)
                     return true;
                 z = inverse_diagonal.cwiseProduct(r);
                 p = z;

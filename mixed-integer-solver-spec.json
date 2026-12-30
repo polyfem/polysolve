@@ -81,7 +81,7 @@
         "default": 0.001,
         "type": "float",
         "min": 0,
-        "doc": "Converged when every residual |b_k - (Ax)_k| is at most this."
+        "doc": "Converged when every residual |b_k - (Ax)_k| is at most this times max|b| (or, if b is 0, times the largest diagonal entry of A)."
     },
     {
         "pointer": "/conjugate_gradient",
@@ -105,6 +105,6 @@
         "default": 0.001,
         "type": "float",
         "min": 0,
-        "doc": "Converged when every residual |b_k - (Ax)_k| is at most this."
+        "doc": "Converged when every residual |b_k - (Ax)_k| is at most this times max|b| (or, if b is 0, times the largest diagonal entry of A)."
     }
 ]

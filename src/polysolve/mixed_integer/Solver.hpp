@@ -166,6 +166,7 @@ namespace polysolve::mixed_integer
         double m_cg_tolerance;
 
         // State of the current solve
+        double m_residual_scale; ///< what the two tolerances above are relative to
         bool m_pattern_analyzed = false;
         bool m_solution_is_exact = false; ///< x solves the current system with the full solver
         std::vector<char> m_in_queue;     ///< local Gauss-Seidel queue membership

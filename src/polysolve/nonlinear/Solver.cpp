@@ -354,6 +354,14 @@ namespace polysolve::nonlinear
             if (m_status != Status::Continue)
                 break;
 
+            // The last accepted point must be evaluated before declaring that
+            // the iteration budget is exhausted. Do not compute another step.
+            if (m_current.iterations >= m_stop_rescaled.iterations)
+            {
+                m_status = Status::IterationLimit;
+                break;
+            }
+
             // --- Update direction --------------------------------------------
 
             bool update_direction_successful;
@@ -562,8 +570,7 @@ namespace polysolve::nonlinear
                     "[{}][{}] {} (stopping criteria: {})",
                     descent_strategy_name(), m_line_search->name(), m_current.print_message(), m_stop_rescaled.print_message());
 
-            if (++m_current.iterations >= m_stop_rescaled.iterations)
-                m_status = Status::IterationLimit;
+            ++m_current.iterations;
         } while (objFunc.callback(m_current, x) && (m_status == Status::Continue));
 
         if (stop_watch)

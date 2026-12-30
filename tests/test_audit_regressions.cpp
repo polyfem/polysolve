@@ -343,3 +343,38 @@ TEST_CASE("audit-line-search-callback-state", "[audit][solver]")
         CHECK((problem.last_x - x).norm() == 0);
     }
 }
+
+TEST_CASE("audit-final-iterate-at-budget", "[audit][solver]")
+{
+    const int mode = GENERATE(0, 1, 2, 3);
+    class BudgetProblem : public AuditQuadratic
+    {
+    public:
+        BudgetProblem(int mode) : AuditQuadratic((mode == 1 ? 3 : 1) * Matrix::Identity(1, 1), Vector::Ones(1)), custom_stop(mode == 3) {}
+        bool stop(const Vector &) override { return custom_stop; }
+        bool custom_stop;
+    } problem(mode);
+    json params = {{"solver", mode == 1 ? "GradientDescent" : "Newton"}, {"max_iterations", 1},
+                   {"allow_out_of_iterations", mode != 0}, {"line_search", {{"method", "None"}}}};
+    auto solver = Solver::create(params, {{"solver", "Eigen::SimplicialLDLT"}}, 1, audit_logger());
+    if (mode == 2)
+        solver->set_iteration_callback([](const Criteria &) { return true; });
+    Vector x = Vector::Zero(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(solver->current_criteria().iterations == 1);
+    if (mode == 0)
+    {
+        CHECK(x(0) == Approx(1));
+        CHECK(solver->status() == Status::GradNormTolerance);
+        CHECK(solver->current_criteria().gradNorm == 0);
+        CHECK(solver->current_criteria().energy == 0);
+    }
+    else if (mode == 1)
+    {
+        CHECK(solver->status() == Status::IterationLimit);
+        CHECK(solver->current_criteria().gradNorm == Approx(6));
+        CHECK(solver->current_criteria().energy == Approx(6));
+    }
+    else
+        CHECK(solver->status() == Status::ObjectiveCustomStop);
+}

@@ -219,12 +219,12 @@ namespace polysolve::nonlinear
             if (block_mapping.size() > 0)
                 linear_solver->set_block_mapping(block_mapping);
 
-            // TODO: get the correct size
-            linear_solver->analyze_pattern(hessian, hessian.rows());
-
             try
             {
+                // TODO: get the correct size
+                linear_solver->analyze_pattern(hessian, hessian.rows());
                 linear_solver->factorize(hessian);
+                linear_solver->solve(-grad, direction); // H Δx = -g
             }
             catch (const std::runtime_error &err)
             {
@@ -234,8 +234,6 @@ namespace polysolve::nonlinear
                 // Eigen::saveMarket(hessian, "problematic_hessian.mtx");
                 return std::nan("");
             }
-
-            linear_solver->solve(-grad, direction); // H Δx = -g
         }
 
         const double residual = objFunc.grad_norm(hessian * direction + grad, norm_type); // H Δx + g = 0

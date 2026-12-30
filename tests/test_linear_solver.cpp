@@ -305,15 +305,12 @@ TEST_CASE("eigen_params", "[solver]")
 }
 
 // Test block dim 1, 2, 3
-TEST_CASE("mas_block_dim", "[.][solver]")
+#ifdef POLYSOLVE_WITH_MAS
+TEST_CASE("mas_block_dim", "[solver]")
 {
     const std::string path = POLYFEM_DATA_DIR;
     Eigen::SparseMatrix<double> A;
-    Eigen::VectorXd b;
-    // const bool ok = loadMarket(A, path + "/A_2.mat");
-    bool ok = loadMarket(A, "/home/ian/local_code/polysolve/some_ls_data/1e8/frame_00040_ns_0_A.mtx");
-    REQUIRE(ok);
-    ok = Eigen::loadMarketVector(b, "/home/ian/local_code/polysolve/some_ls_data/1e8/frame_00040_ns_0_b.mtx");
+    const bool ok = loadMarket(A, path + "/A_2.mat");
     REQUIRE(ok);
 
     for (int block_dim : {1, 2, 3})
@@ -321,13 +318,13 @@ TEST_CASE("mas_block_dim", "[.][solver]")
         auto solver = Solver::create("MAS", "");
         json params;
         params["MAS"]["relative_tolerance"] = 0.0;
-        params["MAS"]["absolute_tolerance"] = 1e-6;
+        params["MAS"]["absolute_tolerance"] = 1e-8;
         params["MAS"]["use_preconditioned_residual_norm"] = false;
         solver->set_block_size(block_dim);
         solver->set_parameters(params);
 
-        // Eigen::VectorXd b(A.rows());
-        // b.setRandom();
+        Eigen::VectorXd b(A.rows());
+        b.setRandom();
         Eigen::VectorXd x(b.size());
         x.setZero();
 
@@ -337,9 +334,10 @@ TEST_CASE("mas_block_dim", "[.][solver]")
 
         const double err = (A * x - b).norm();
         INFO("block_dim: " + std::to_string(block_dim));
-        REQUIRE(err < 1e-6);
+        REQUIRE(err < 1e-7);
     }
 }
+#endif
 
 TEST_CASE("hybrid_convergence", "[.][solver]")
 {

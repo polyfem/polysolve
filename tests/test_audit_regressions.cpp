@@ -15,6 +15,7 @@
 #include <polysolve/JSONUtils.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 #include <memory>
@@ -1227,5 +1228,151 @@ TEST_CASE("audit-amgcl-block-size-after-parameters", "[audit][linear]")
     json info;
     solver->get_info(info);
     CHECK(info["num_iterations"].get<int>() <= 2);
+}
+#endif
+
+TEST_CASE("audit-line-search-endpoint-cached-state", "[audit][solver]")
+{
+    // The energy only depends on what solution_changed computed, as in problems that cache their state.
+    // At a zero gradient there is no descent search, which is what calls it on the trial points.
+    class CachedStateProblem : public AuditQuadratic
+    {
+    public:
+        CachedStateProblem() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Zero(1)) {}
+        void solution_changed(const Vector &x) override { state = x(0); }
+        double value(const Vector &) override
+        {
+            return state > 0.4 && state < 0.6 ? std::numeric_limits<double>::infinity() : 0.5 * state * state;
+        }
+        double max_step_size(const Vector &, const Vector &) override { return 0.5; }
+        double state = 0;
+    } problem;
+    auto solver = Solver::create({{"solver", "GradientDescent"}}, {}, 1, audit_logger());
+    auto search = solver->line_search();
+    search->set_is_final_strategy(true);
+    search->reset_times();
+    CHECK(std::isnan(search->line_search(Vector::Zero(1), Vector::Ones(1), problem)));
+    CHECK(problem.state == 0);
+}
+
+TEST_CASE("audit-fem-no-primal-unknowns-left", "[audit][linear]")
+{
+    // Every unknown of the first block is a zero column, so the reduced system has a first block of size 0.
+    for (const std::string name : {"AMGCL", "Hypre", "CPUHybrid", "Eigen::SimplicialLDLT"})
+    {
+        const auto names = linear::Solver::available_solvers();
+        if (std::find(names.begin(), names.end(), name) == names.end())
+            continue;
+        INFO(name);
+        StiffnessMatrix A(2, 2);
+        A.insert(1, 1) = 2;
+        A.makeCompressed();
+        Eigen::VectorXd b = Eigen::Vector2d(0, 2), x = Eigen::VectorXd::Zero(2);
+        auto solver = linear::Solver::create(name, "");
+        REQUIRE_NOTHROW(linear::dirichlet_solve(*solver, A, b, {}, x, 1, "", false, true));
+        CHECK((x - Eigen::Vector2d(0, 1)).norm() < 1e-8);
+    }
+}
+
+TEST_CASE("audit-linear-validation-is-optional", "[audit][solver]")
+{
+    const json linear_params = {{"solver", "Eigen::SimplicialLDLT"}, {"unknown", 1}};
+    const auto create = [&](const bool strict) {
+        return Solver::create({{"solver", "Newton"}}, linear_params, 1, audit_logger(), strict);
+    };
+    CHECK_THROWS(create(true));
+    CHECK_NOTHROW(create(false)); // the flag did not reach the linear solver
+}
+
+TEST_CASE("audit-saddle-point-from-json", "[audit][linear]")
+{
+    const int n = 36, m = 9;
+    StiffnessMatrix A(n + m, n + m);
+    {
+        std::vector<Eigen::Triplet<double>> t;
+        const StiffnessMatrix laplacian = audit_grid(6);
+        for (int k = 0; k < n; ++k)
+            for (StiffnessMatrix::InnerIterator it(laplacian, k); it; ++it)
+                t.emplace_back(it.row(), it.col(), it.value());
+        for (int k = 0; k < m; ++k)
+        {
+            t.emplace_back(n + k, 4 * k, 1);
+            t.emplace_back(4 * k, n + k, 1);
+        }
+        A.setFromTriplets(t.begin(), t.end());
+    }
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(n + m, 1, 2) * 1e3;
+    const auto solve = [&](const json &parameters, const int first_block, Eigen::VectorXd &x) {
+        auto solver = linear::Solver::create({{"solver", "SaddlePointSolver"}, {"SaddlePointSolver", parameters}}, audit_logger());
+        solver->analyze_pattern(A, first_block);
+        solver->factorize(A);
+        x.setZero(b.size());
+        solver->solve(b, x);
+        json info;
+        solver->get_info(info);
+        return info;
+    };
+    Eigen::VectorXd x;
+    const json info = solve(json::object(), n, x);
+    CHECK((A * x - b).norm() < 1e-8);
+    CHECK(info["final_res_norm"].get<double>() == Approx((A * x - b).norm() / b.norm()).margin(1e-14));
+    CHECK(solve({{"max_iter", 1}}, n, x)["num_iterations"] == 1);
+    CHECK_THROWS_AS(solve(json::object(), 0, x), std::invalid_argument);
+}
+
+#if defined(POLYSOLVE_WITH_HYPRE) || defined(POLYSOLVE_WITH_CPU_HYBRID)
+TEST_CASE("audit-amg-block-mapping-and-theta", "[audit][linear]")
+{
+    // Anisotropic: which neighbors are strong depends on theta
+    const int side = 24, n = side * side;
+    StiffnessMatrix A = audit_grid(side);
+    for (int k = 0; k < A.outerSize(); ++k)
+        for (StiffnessMatrix::InnerIterator it(A, k); it; ++it)
+            if (std::abs(it.row() - it.col()) == side)
+                it.valueRef() = -0.35;
+    const Eigen::VectorXd b = Eigen::VectorXd::LinSpaced(n, 1, 2);
+    for (const std::string name : {"Hypre", "CPUHybrid"})
+    {
+        const auto names = linear::Solver::available_solvers();
+        if (std::find(names.begin(), names.end(), name) == names.end())
+            continue;
+        INFO(name);
+        const auto solve = [&](const double theta) {
+            auto solver = linear::Solver::create({{"solver", name}, {name, {{"theta", theta}}}}, audit_logger());
+            const Eigen::VectorXd x = audit_solve(*solver, A, b);
+            CHECK((A * x - b).norm() < 1e-6 * b.norm());
+            json info;
+            solver->get_info(info);
+            CHECK(info["final_res_norm"].get<double>() == Approx((A * x - b).norm() / b.norm()).margin(1e-13));
+            return x;
+        };
+        CHECK((solve(0.25) - solve(0.95)).norm() > 0); // it was ignored
+
+        auto solver = linear::Solver::create(name, "");
+        solver->set_block_size(2);
+        Eigen::VectorXi mapping(n - 1);
+        for (int i = 0; i < n - 1; ++i)
+            mapping[i] = i % 2;
+        solver->set_block_mapping(mapping); // too short: it was read past its end
+        CHECK_THROWS_AS(audit_solve(*solver, A, b), std::invalid_argument);
+        mapping.conservativeResize(n);
+        mapping[n - 1] = 2; // not a function
+        solver->set_block_mapping(mapping);
+        CHECK_THROWS_AS(audit_solve(*solver, A, b), std::invalid_argument);
+        mapping[n - 1] = 1;
+        solver->set_block_mapping(mapping);
+        CHECK((A * audit_solve(*solver, A, b) - b).norm() < 1e-6 * b.norm());
+    }
+}
+#endif
+
+#ifdef POLYSOLVE_WITH_CPU_HYBRID
+TEST_CASE("audit-cpu-hybrid-parameter-types", "[audit][linear]")
+{
+    auto solver = linear::Solver::create("CPUHybrid", "");
+    CHECK_THROWS_AS(solver->set_parameters({{"CPUHybrid", {{"max_iter", "ten"}}}}), std::invalid_argument); // it aborted
+    const StiffnessMatrix A = audit_laplacian(50);
+    const Eigen::VectorXd b = Eigen::VectorXd::Ones(50);
+    CHECK((A * audit_solve(*solver, A, b) - b).norm() < 1e-6);
 }
 #endif

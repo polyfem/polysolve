@@ -776,3 +776,24 @@ TEST_CASE("mixed_integer_bad_initial_guess", "[mixed_integer]")
     Solver::create({{"initial_full_solve", false}}, json::object(), test_logger())->solve(A, b, {0}, x);
     CHECK((x - Eigen::VectorXd::Ones(2)).norm() < 1e-2);
 }
+
+TEST_CASE("mixed_integer_scale", "[mixed_integer]")
+{
+    // The tolerances of the iterative levels are relative: scaling the energy changes nothing
+    Eigen::MatrixXd dense(3, 3);
+    dense << 4, 1, 1, 1, 4, 1, 1, 1, 4;
+    const Eigen::Vector3d target(0.8, 2.3, -1.4);
+    const json params = {{"initial_full_solve", false}, {"final_full_solve", false}, {"full_solve_fallback", false}};
+    Eigen::VectorXd expected;
+    for (const double scale : {1., 1e-9, 1e9})
+    {
+        const Eigen::MatrixXd scaled = scale * dense;
+        const StiffnessMatrix A = scaled.sparseView();
+        Eigen::VectorXd x = Eigen::VectorXd::Zero(3);
+        Solver::create(params, json::object(), test_logger())->solve(A, scaled * target, {0}, x);
+        if (scale == 1)
+            expected = x;
+        CHECK((x - expected).norm() < 1e-2);
+        CHECK((A * x - scaled * target).tail(2).lpNorm<Eigen::Infinity>() < 2e-3 * (scaled * target).lpNorm<Eigen::Infinity>());
+    }
+}

@@ -1570,3 +1570,53 @@ TEST_CASE("audit-part3-norm-selection-and-overrides", "[audit][solver]")
         CHECK(solver->compute_grad_norm(weighted, Vector::Zero(2), g) == Approx(3 * g.norm()));
     }
 }
+
+TEST_CASE("audit-part3-newton-model-revision", "[audit][solver]")
+{
+    class ChangingQuadratic : public AuditQuadratic
+    {
+    public:
+        ChangingQuadratic() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Ones(1)) {}
+        bool is_residual() const override { return true; }
+        void post_step(const PostStepData &data) override
+        {
+            if (data.iter_num == 1)
+                H(0, 0) = 4;
+        }
+    } problem;
+    const json strategy = {{"type", "RegularizedNewton"}, {"residual_tolerance", 1e-5},
+                           {"reg_weight_min", 1e-8}, {"reg_weight_max", 1e8}, {"reg_weight_inc", 10.0}};
+    auto solver = Solver::create(
+        {{"solver", json::array({strategy})}, {"x_delta_tol", 0}, {"max_iterations", 2},
+         {"allow_out_of_iterations", true}, {"line_search", {{"method", "None"}}}},
+        {{"solver", "Eigen::SparseLU"}}, 1, audit_logger());
+    int filter_calls = 0;
+    solver->set_direction_filter([&](const Vector &, Vector &d) {
+        if (filter_calls++ < 2) d.setZero(); // freeze the direction and projected gradient once
+    });
+    Vector x = Vector::Zero(1);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    CHECK(x(0) == Approx(4 / (4 + 1e-8)));
+
+    class CountingQuadratic : public AuditQuadratic
+    {
+    public:
+        CountingQuadratic() : AuditQuadratic(Matrix::Identity(1, 1), Vector::Ones(1)) {}
+        void hessian(const Vector &x, THessian &h) override { ++assemblies; AuditQuadratic::hessian(x, h); }
+        int assemblies = 0;
+    } counted;
+    RegularizedNewton newton(true, false, {{"RegularizedNewton", strategy}},
+                             {{"solver", "Eigen::SparseLU"}}, 1, audit_logger(), NormType::L2);
+    newton.reset(1);
+    Vector direction = Vector::Zero(1), g = -Vector::Ones(1), origin = Vector::Zero(1);
+    REQUIRE(newton.compute_update_direction(counted, origin, g, direction));
+    REQUIRE(newton.handle_error());
+    REQUIRE(newton.compute_update_direction(counted, origin, g, direction));
+    newton.compute_newton_decrement(counted, origin, direction);
+    CHECK(counted.assemblies == 1); // retry/decrement reuse survives
+    counted.H(0, 0) = 4;
+    newton.begin_iteration();
+    REQUIRE(newton.compute_update_direction(counted, origin, g, direction));
+    CHECK(counted.assemblies == 2);
+    CHECK(direction(0) == Approx(1 / (4 + 1e-7)));
+}

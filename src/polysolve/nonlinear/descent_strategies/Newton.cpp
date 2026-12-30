@@ -150,6 +150,11 @@ namespace polysolve::nonlinear
     {
         Superclass::reset(ndof);
         reg_weight = reg_weight_min;
+        begin_iteration();
+    }
+
+    void RegularizedNewton::begin_iteration()
+    {
         x_cache.resize(0);
         hessian_cache.resize(0, 0);
     }

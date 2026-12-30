@@ -298,6 +298,8 @@ namespace polysolve::nonlinear
         if (m_track_info)
             update_solver_info(objFunc(x));
         objFunc.post_step(PostStepData(m_current.iterations, solver_info, x, grad));
+        for (auto &strategy : m_strategies)
+            strategy->begin_iteration();
 
         do
         {
@@ -607,6 +609,8 @@ namespace polysolve::nonlinear
             if (m_track_info)
                 update_solver_info(energy);
             objFunc.post_step(PostStepData(m_current.iterations, solver_info, x, grad));
+            for (auto &strategy : m_strategies)
+                strategy->begin_iteration();
         } while (m_status == Status::Continue);
 
         if (stop_watch)

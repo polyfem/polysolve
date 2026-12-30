@@ -39,10 +39,15 @@ namespace polysolve::linear
                                     const bool remove_zero_cols = false,
                                     const bool skip_last_cols = false);
 
+    /// Modify A to impose homogeneous Dirichlet rows/columns and factorize it.
+    /// Keep a copy of the original matrix if prescribed values may be nonzero:
+    /// dirichlet_solve_prefactorized needs its original boundary couplings.
     void prefactorize(Solver &solver, StiffnessMatrix &A,
                       const std::vector<int> &dirichlet_nodes, const int precond_num,
                       const std::string &save_path = "");
 
+    /// A must be the original matrix, before prefactorize modified its copy.
+    /// This is needed to adjust free-row RHS values for nonzero prescribed values.
     void dirichlet_solve_prefactorized(Solver &solver, const StiffnessMatrix &A, Eigen::VectorXd &f,
                                        const std::vector<int> &dirichlet_nodes, Eigen::VectorXd &u);
 

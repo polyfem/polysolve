@@ -799,3 +799,21 @@ TEST_CASE("audit-armijo-uphill-direction", "[audit][solver]")
     CHECK(problem.ends == 1);
     CHECK((problem.last_x - x).norm() == 0);
 }
+
+TEST_CASE("audit-prefactorized-dirichlet-original-matrix", "[audit][linear]")
+{
+    Matrix dense(2, 2);
+    dense << 2, 1, 1, 3;
+    const StiffnessMatrix original = dense.sparseView();
+    StiffnessMatrix factored = original;
+    auto solver = linear::Solver::create("Eigen::SparseLU", "");
+    REQUIRE_NOTHROW(linear::prefactorize(*solver, factored, {0}, 2));
+    for (int load = 1; load <= 2; ++load)
+    {
+        Vector b = (Vector(2) << 2 * load, 5 * load).finished(), x = Vector::Zero(2);
+        REQUIRE_NOTHROW(linear::dirichlet_solve_prefactorized(*solver, original, b, {0}, x));
+        CHECK(x(0) == Approx(2 * load));
+        CHECK(x(1) == Approx(load));
+        CHECK(std::abs((original * x)(1) - 5 * load) < 1e-12);
+    }
+}

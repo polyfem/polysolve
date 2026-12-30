@@ -397,10 +397,15 @@ namespace polysolve::linear
                 rt.stream, ctd::span<double>(r_->data() + dim_, permuted_dim_ - dim_), 0);
             permute_vector(*r_, *b_, *d_inv_permutation_, A_.view().block_dim, rt);
 
-            // The solver sometimes fails to converge if we use input x as initial value.
-            // Maybe the caller does not initialize x properly?
-            // Set initial x to zero to work around this issue for now.
-            cu::fill_bytes(rt.stream, *x_, 0);
+            // Apply the same original-to-partitioned permutation as the RHS,
+            // with zero values for any padded components of the trailing block.
+            cu::copy_bytes(
+                rt.stream,
+                ctd::span<const double>(x.data(), dim_),
+                ctd::span<double>(r_->data(), dim_));
+            cu::fill_bytes(
+                rt.stream, ctd::span<double>(r_->data() + dim_, permuted_dim_ - dim_), 0);
+            permute_vector(*r_, *x_, *d_inv_permutation_, A_.view().block_dim, rt);
 
             pcg_solve(rt);
 

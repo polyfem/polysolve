@@ -97,6 +97,30 @@ TEST_CASE("gpu-audit-mas-small-rhs", "[gpu-audit][gpu][linear][mas]")
     CHECK((A * x - b).norm() / b.norm() < 1e-7);
     CHECK((x - expected).norm() / expected.norm() < 1e-7);
 }
+
+TEST_CASE("gpu-audit-mas-warm-start", "[gpu-audit][gpu][linear][mas]")
+{
+    using namespace polysolve;
+    const int block_size = GENERATE(1, 2, 3);
+    const int n = 40 * block_size - 1; // Exercise a padded trailing block as well.
+    const StiffnessMatrix A = gpu_mas_matrix(n, block_size);
+    const Eigen::VectorXd expected = Eigen::VectorXd::LinSpaced(n, -1, 1);
+    const Eigen::VectorXd b = A * expected;
+    auto solver = linear::Solver::create("MAS", "");
+    solver->set_block_size(block_size);
+    solver->set_parameters({{"MAS", {{"max_iter", 0}, {"absolute_tolerance", 0}, {"relative_tolerance", 0}}}});
+    solver->analyze_pattern(A, n);
+    solver->factorize(A);
+    for (const double initial_scale : {0.5, 1.0})
+    {
+        const Eigen::VectorXd initial = initial_scale * expected;
+        Eigen::VectorXd x = initial;
+        // With no iteration budget, the supplied initial guess is preserved.
+        // This checks the permutation/copy itself, separately from termination.
+        REQUIRE_NOTHROW(solver->solve(b, x));
+        CHECK((x - initial).norm() == 0);
+    }
+}
 #endif
 
 #ifdef POLYSOLVE_WITH_CUSOLVER

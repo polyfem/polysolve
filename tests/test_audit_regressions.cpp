@@ -1667,3 +1667,44 @@ TEST_CASE("audit-part3-mma-constraint-revision", "[audit][solver]")
     CHECK(direction.allFinite());
     CHECK(std::isfinite(strategy.lagrangian_stationarity(x, grad, lower, upper)));
 }
+
+#ifdef POLYSOLVE_WITH_HYPRE
+TEST_CASE("audit-part3-newton-default-block-mapping", "[audit][solver]")
+{
+    class MappedQuadratic : public AuditQuadratic
+    {
+    public:
+        MappedQuadratic(int n, bool explicit_mapping)
+            : AuditQuadratic(4 * Matrix::Identity(n, n), Vector::LinSpaced(n, 1, 2)), explicit_mapping(explicit_mapping)
+        {
+            for (int i = 1; i < n; ++i)
+                H(i - 1, i) = H(i, i - 1) = -1;
+        }
+        Eigen::VectorXi block_mapping() const override
+        {
+            if (!explicit_mapping) return Eigen::VectorXi();
+            Eigen::VectorXi mapping(center.size());
+            for (int i = 0; i < mapping.size(); ++i) mapping[i] = i < mapping.size() / 2 ? 0 : 1;
+            return mapping;
+        }
+        bool explicit_mapping;
+    };
+    const json params = {{"Newton", {{"residual_tolerance", 1e-7}}}};
+    const json linear_params = {{"solver", "Hypre"}, {"Hypre", {{"tolerance", 1e-12}}}};
+    Newton reused(true, params, linear_params, 1, audit_logger(), NormType::L2, 2);
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        const int n = attempt == 2 ? 8 : 6;
+        MappedQuadratic problem(n, attempt == 0);
+        Vector x = Vector::Zero(n), grad, direction = Vector::Zero(n), fresh_direction = Vector::Zero(n);
+        problem.gradient(x, grad);
+        reused.reset(n);
+        REQUIRE(reused.compute_update_direction(problem, x, grad, direction));
+        Newton fresh(true, params, linear_params, 1, audit_logger(), NormType::L2, 2);
+        fresh.reset(n);
+        REQUIRE(fresh.compute_update_direction(problem, x, grad, fresh_direction));
+        CHECK((direction - fresh_direction).norm() < 1e-8);
+        CHECK((direction - problem.center).norm() < 1e-8);
+    }
+}
+#endif

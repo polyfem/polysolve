@@ -56,8 +56,7 @@ namespace polysolve::nonlinear
                 hess += (y * y.transpose()) / ys - (Bs * Bs.transpose()) / sBs;
 
             const Eigen::VectorXi block_mapping = objFunc.block_mapping();
-            if (block_mapping.size() > 0)
-                linear_solver->set_block_mapping(block_mapping);
+            linear_solver->set_block_mapping(block_mapping);
 
             try
             {

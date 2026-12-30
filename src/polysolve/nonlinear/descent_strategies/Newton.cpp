@@ -226,8 +226,7 @@ namespace polysolve::nonlinear
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "linear solve", this->inverting_time, m_logger);
 
             const Eigen::VectorXi block_mapping = objFunc.block_mapping();
-            if (block_mapping.size() > 0)
-                linear_solver->set_block_mapping(block_mapping);
+            linear_solver->set_block_mapping(block_mapping);
 
             try
             {
@@ -274,8 +273,7 @@ namespace polysolve::nonlinear
             POLYSOLVE_SCOPED_STOPWATCH_IF(track_info, "linear solve", this->inverting_time, m_logger);
 
             const Eigen::VectorXi block_mapping = objFunc.block_mapping();
-            if (block_mapping.size() > 0)
-                linear_solver->set_block_mapping(block_mapping);
+            linear_solver->set_block_mapping(block_mapping);
 
             try
             {

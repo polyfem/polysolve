@@ -109,6 +109,7 @@ option(POLYSOLVE_SANITIZE_UNDEFINED "Sanitize Undefined"                        
 # Misc.
 option(POLYSOLVE_LARGE_INDEX        "Build for large indices"                           OFF)
 option(POLYSOLVE_WITH_TESTS         "Build unit-tests"        ${POLYSOLVE_TOPLEVEL_PROJECT})
+option(POLYSOLVE_WITH_DOC_EXAMPLES  "Build and test the C++ programs in README.md" OFF)
 
 include(CMakeDependentOption)
 cmake_dependent_option(EIGEN_WITH_MKL "Use Eigen with MKL" ON "POLYSOLVE_WITH_MKL" OFF)
@@ -580,6 +581,14 @@ endif()
 ################################################################################
 
 # Compile extras only if this is a top-level project
+if(POLYSOLVE_WITH_TESTS OR POLYSOLVE_WITH_DOC_EXAMPLES)
+    enable_testing()
+endif()
+
+if(POLYSOLVE_WITH_DOC_EXAMPLES)
+    add_subdirectory(docs)
+endif()
+
 if(POLYSOLVE_WITH_TESTS)
     # Unit tests
     include(CTest)

@@ -1,54 +1,141 @@
 # PolySolve
 
 ![Build](https://github.com/polyfem/polysolve/workflows/Build/badge.svg)
-[![codecov](https://codecov.io/github/polyfem/polysolve/graph/badge.svg?token=9CTTZX9A2D)](https://codecov.io/github/polyfem/polysolve)
-
-
+[![codecov](https://codecov.io/github/polyfem/polysolve/graph/badge.svg)](https://codecov.io/github/polyfem/polysolve)
 [![PyPI](https://img.shields.io/pypi/v/polyfem-polysolve.svg)](https://pypi.org/project/polyfem-polysolve/)
-[![Python versions](https://img.shields.io/pypi/pyversions/polyfem-polysolve.svg)](https://pypi.org/project/polyfem-polysolve/)
-[![CI](https://github.com/polyfem/polysolve-python/actions/workflows/continuous.yml/badge.svg)](https://github.com/polyfem/polysolve-python/actions/workflows/continuous.yml)
-[![Build & publish](https://github.com/polyfem/polysolve-python/actions/workflows/release.yml/badge.svg)](https://github.com/polyfem/polysolve-python/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+PolySolve is a C++17 library for sparse and dense linear systems, nonlinear optimization, and mixed-integer quadratic optimization. It wraps Eigen solvers and optional backends such as CHOLMOD, Hypre, AMGCL, Pardiso, and CUDA solvers. [Python bindings](https://github.com/polyfem/polysolve-python) are available separately.
 
-This library contains:
-   - a cross-platform wrapper for many different external linear solvers including (but not limited to):
+[User guide](https://polyfem.github.io/polysolve-overview/) · [C++ API reference](https://polyfem.github.io/polysolve/) · [Parameter reference](https://polyfem.github.io/polysolve-reference/linear/)
 
-        - CHOLMOD
-        - Hypre
-        - AMGCL
-        - Pardiso
+## Build and integrate
 
-   - robust non-linear solver
-   - a mixed-integer quadratic solver (see [Mixed-integer solver](#mixed-integer-solver))
-   - Python Bindings
+CMake 3.24 or newer and a C++17 compiler are required. CMake downloads dependencies during configuration. To build with the Eigen backends and run the documentation examples:
 
-
-## Example C++ Usage
-
-```c++
-const std::string solver_name = "Hypre"
-auto solver = Solver::create(solver_name, "");
-
-// Configuration parameters like iteration or accuracy for iterative solvers
-// solver->set_parameters(params);
-
-// System sparse matrix
-Eigen::SparseMatrix<double> A;
-
-// Right-hand side
-Eigen::VectorXd b;
-
-// Solution
-Eigen::VectorXd x(b.size());
-
-solver->analyze_pattern(A, A.rows());
-solver->factorize(A);
-solver->solve(b, x);
+```sh
+git clone https://github.com/polyfem/polysolve.git
+cd polysolve
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DPOLYSOLVE_WITH_TESTS=OFF -DPOLYSOLVE_WITH_DOC_EXAMPLES=ON \
+  -DPOLYSOLVE_WITH_CHOLMOD=OFF -DPOLYSOLVE_WITH_UMFPACK=OFF \
+  -DPOLYSOLVE_WITH_SUPERLU=OFF -DPOLYSOLVE_WITH_SPQR=OFF \
+  -DPOLYSOLVE_WITH_MKL=OFF -DPOLYSOLVE_WITH_HYPRE=OFF \
+  -DPOLYSOLVE_WITH_AMGCL=OFF -DPOLYSOLVE_WITH_SPECTRA=OFF
+cmake --build build --config Release --parallel 2
+ctest --test-dir build -C Release -L documentation --output-on-failure
 ```
 
-You can use `Solver::available_solvers()` to obtain the list of available solvers.
+The example build also requires Python 3 to extract the C++ blocks from this README. Each example checks its numerical result and returns a nonzero exit code on failure, including in Release builds.
 
+To use PolySolve in another CMake project, place its checkout at `external/polysolve`, call `add_subdirectory(external/polysolve)`, and link the appropriate target:
+
+| Target | Interface |
+| --- | --- |
+| `polysolve::linear` | Linear solvers |
+| `polysolve::polysolve` | Nonlinear optimization and linear solvers |
+| `polysolve::mixed_integer` | Mixed-integer optimization and linear solvers |
+
+The mixed-integer target is controlled by `POLYSOLVE_WITH_MIXED_INTEGER`. Optional backends are selected with the `POLYSOLVE_WITH_*` options in [CMakeLists.txt](CMakeLists.txt); see [PolySolveOptions.cmake.sample](PolySolveOptions.cmake.sample) for a local configuration example. Backend availability depends on platform, index size, and build options. Use `polysolve::StiffnessMatrix` for sparse matrices so their index type matches the library build.
+
+## Linear systems in C++
+
+This complete program solves a symmetric positive definite system with Eigen's sparse LDLT factorization:
+
+<!-- example: linear -->
+```cpp
+#include <polysolve/linear/Solver.hpp>
+#include <spdlog/spdlog.h>
+#include <iostream>
+
+int main()
+{
+    polysolve::StiffnessMatrix A(2, 2);
+    A.insert(0, 0) = 4.0;
+    A.insert(0, 1) = 1.0;
+    A.insert(1, 0) = 1.0;
+    A.insert(1, 1) = 3.0;
+    A.makeCompressed();
+
+    Eigen::VectorXd b(2);
+    b << 1.0, 2.0;
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(b.size());
+
+    auto logger = spdlog::default_logger();
+    auto solver = polysolve::linear::Solver::create(
+        polysolve::json{{"solver", "Eigen::SimplicialLDLT"}}, *logger);
+    solver->analyze_pattern(A, A.rows());
+    solver->factorize(A);
+    solver->solve(b, x);
+
+    std::cout << "x = " << x.transpose() << '\n';
+    return x.allFinite() && (A * x - b).norm() < 1e-10 ? 0 : 1;
+}
+```
+
+For repeated solves, reuse the symbolic analysis while the sparsity pattern stays the same; factorize again when matrix values change. Allocate and initialize `x` before `solve`: iterative solvers use it as their initial guess. Store both triangles for the examples here. Choose a backend appropriate to the matrix: Cholesky and conjugate gradient require positive definiteness, while LU can handle general square systems.
+
+`Solver::available_solvers()` and `Solver::available_preconds()` report the backends and preconditioners compiled into the library. The JSON factory validates parameters, injects defaults, and configures the selected backend. Pass the logger by reference and keep it alive while using the solver. Linear solve statistics can be retrieved with `get_info(json&)`; their contents depend on the backend.
+
+When built with `POLYSOLVE_WITH_MPI=ON`, Hypre distributes CPU rows across [nano-mpi](https://github.com/danielepanozzo/nano-mpi) ranks, which are threads of the calling process. `NANOMPI_NUM_RANKS` controls their count; no `mpirun` is needed. GPU support requires a CUDA-enabled build and an available GPU backend.
+
+## Nonlinear optimization in C++
+
+Implement `Problem::value`, `gradient`, and the sparse `hessian` overload. Dense Newton strategies additionally require the dense Hessian overload. The solver updates the initial guess in place. Here the objective is `f(x) = ||x - target||²`, with gradient `2(x - target)` and Hessian `2I`:
+
+<!-- example: nonlinear -->
+```cpp
+#include <polysolve/nonlinear/Problem.hpp>
+#include <polysolve/nonlinear/Solver.hpp>
+#include <spdlog/spdlog.h>
+#include <iostream>
+
+class Quadratic : public polysolve::nonlinear::Problem
+{
+public:
+    TVector target = (TVector(3) << -2.0, 3.0, 1.0).finished();
+
+    double value(const TVector &x) override
+    {
+        return (x - target).squaredNorm();
+    }
+
+    void gradient(const TVector &x, TVector &g) override
+    {
+        g = 2.0 * (x - target);
+    }
+
+    void hessian(const TVector &x, THessian &H) override
+    {
+        H.resize(x.size(), x.size());
+        H.setIdentity();
+        H *= 2.0;
+    }
+};
+
+int main()
+{
+    Quadratic problem;
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(3);
+    auto logger = spdlog::default_logger();
+    auto solver = polysolve::nonlinear::Solver::create(
+        polysolve::json{{"solver", "Newton"},
+                        {"line_search", {{"method", "Backtracking"}}}},
+        polysolve::json{{"solver", "Eigen::SimplicialLDLT"}},
+        1.0, *logger);
+    solver->minimize(problem, x);
+
+    std::cout << "x = " << x.transpose() << '\n'
+              << solver->info().dump(2) << '\n';
+    return x.allFinite() && (x - problem.target).norm() < 1e-8 ? 0 : 1;
+}
+```
+
+The two JSON objects configure nonlinear optimization and its inner linear solves separately. The characteristic length argument is used by strategies that scale their updates. Stopping norms and their rescaling can be customized through `Problem` callbacks; the base problem uses Euclidean vector norms.
+
+For simulation objectives, `solution_changed`, `is_step_valid`, `max_step_size`, and the line-search callbacks let the problem maintain state and restrict admissible steps. `post_step` receives iteration information. `stop(x)` requests termination when it returns true; `callback(state, x)` requests termination when it returns false.
+
+Use `polysolve::nonlinear::BoxConstraintSolver::create` from [BoxConstraintSolver.hpp](src/polysolve/nonlinear/BoxConstraintSolver.hpp) for L-BFGS-B or MMA. Bounds are either `[lower, upper]` shared by all variables or `[lower_bounds, upper_bounds]` containing one value per variable. Check `status()` and `info()` when interpreting termination, especially if you allow iteration exhaustion or enable stopping criteria other than the gradient norm.
 
 ## Example Python Usage
 
@@ -117,239 +204,78 @@ print(solver.info())
 ```
 
 
-## Mixed-integer solver
+## Mixed-integer quadratic optimization
 
-`polysolve::mixed_integer::Solver` approximately minimizes a quadratic energy in which some variables must be integers:
+`polysolve::mixed_integer::Solver` approximately minimizes
 
+```text
+1/2 xᵀ A x - bᵀ x, subject to x_i being integer for i in I,
 ```
-minimize 1/2 x^T A x - b^T x   subject to   x_i integer for i in I,
-```
 
-with `A` symmetric positive definite. It implements the greedy rounding of D. Bommes, H. Zimmer and L. Kobbelt, [*Practical Mixed-Integer Optimization for Geometry Processing*](https://graphics.rwth-aachen.de/media/papers/bommes_2011_cas1_1.pdf), Curves and Surfaces 2010, LNCS 6920 (2012), used in geometry processing for cross fields and quad meshing. It is an independent implementation from the paper.
+where `A` is symmetric positive definite. It implements the greedy rounding method of D. Bommes, H. Zimmer, and L. Kobbelt, *Practical Mixed-Integer Optimization for Geometry Processing*, Curves and Surfaces 2010, LNCS 6920 (2012). It is an independent implementation; greedy rounding does not guarantee a globally optimal integer solution. Linear equality constraints from Section 2 of the paper are not implemented.
 
-The solver
-1. computes the relaxed solution (every variable real) with a direct solver;
-2. repeatedly fixes the integer variables closest to an integer and updates the other variables, until every integer variable is fixed. With `multiple` rounding (the default), a step fixes the variable of smallest rounding error and then, in order of increasing error, more of them while the sum of their errors stays below a threshold (0.5): if fixing a variable moves the others by at most its own rounding error (the a priori estimate of the paper), such a set can be rounded at once without changing any of its rounding decisions;
-3. updates after each step with the cheapest of three levels that converges: Gauss-Seidel restricted to the variables whose residual exceeds a tolerance, starting from the neighbors of the variables just fixed; conjugate gradient; a full solve;
-4. solves once more with every integer variable fixed.
+The algorithm first solves the relaxed problem with real variables. It then repeatedly fixes the integer variables closest to integers and updates the remaining variables. Multiple rounding groups variables by their cumulative rounding error. Each update tries local Gauss-Seidel, Jacobi-preconditioned conjugate gradient, and a full solve, in that order, stopping at the first level that converges. A final full solve restores equilibrium with all integer variables fixed.
 
-A fixed variable keeps its index, with an identity row and column, and the zeroed entries stay in the matrix: the sparsity pattern never changes, and all the full solves share one symbolic factorization. The integer variables come out exactly integral.
+Fixed variables retain their indices as identity rows and columns. Zeroed coefficients remain stored, preserving the sparsity pattern so full solves share one symbolic analysis. Supply both triangles of `A`. A failed full solve, for example on a singular system, throws `std::runtime_error`.
 
-The linear solver of the full solves is any polysolve linear solver, chosen with the usual linear solver parameters (`Eigen::SimplicialLDLT` when none is given), for instance `Eigen::AccelerateLDLT` on macOS, CHOLMOD or Pardiso in builds that have them.
-
-The target is `polysolve::mixed_integer`; it depends only on `polysolve::linear`. It is built unless `POLYSOLVE_WITH_MIXED_INTEGER` is off.
-
-```c++
+<!-- example: mixed_integer -->
+```cpp
 #include <polysolve/mixed_integer/Solver.hpp>
+#include <spdlog/spdlog.h>
+#include <cmath>
+#include <iostream>
+#include <vector>
 
-auto solver = polysolve::mixed_integer::Solver::create(
-    {{"rounding", "multiple"}},                 // mixed-integer parameters (all optional)
-    {{"solver", "Eigen::SimplicialLDLT"}},      // linear solver of the full solves
-    logger);
-
-std::vector<int> integer_vars = {3, 4, 7};
-Eigen::VectorXd x;
-solver->solve(A, b, integer_vars, x);          // x[3], x[4], x[7] are integers
-std::cout << solver->info().dump(2) << std::endl;
-```
-
-`A` must be given with both triangles. A failed factorization (e.g. a singular system) throws `std::runtime_error`.
-
-### Parameters
-
-The parameters (`mixed-integer-solver-spec.json`) and their defaults:
-
-```json
+int main()
 {
-    "rounding": "multiple",
-    "multiple_rounding_threshold": 0.5,
-    "initial_full_solve": true,
-    "final_full_solve": true,
-    "full_solve_fallback": true,
-    "full_solve_residual_tolerance": 1e-6,
-    "local_gauss_seidel": {
-        "max_iterations": 100000,
-        "tolerance": 1e-3
-    },
-    "conjugate_gradient": {
-        "max_iterations": 50,
-        "tolerance": 1e-3
-    }
+    polysolve::StiffnessMatrix A(2, 2);
+    A.insert(0, 0) = 4.0;
+    A.insert(0, 1) = 1.0;
+    A.insert(1, 0) = 1.0;
+    A.insert(1, 1) = 3.0;
+    A.makeCompressed();
+    Eigen::VectorXd b(2);
+    b << 1.0, 2.0;
+    Eigen::VectorXd x = Eigen::VectorXd::Zero(2);
+    const std::vector<int> integer_vars{1};
+
+    auto logger = spdlog::default_logger();
+    auto solver = polysolve::mixed_integer::Solver::create(
+        polysolve::json::object(),
+        polysolve::json{{"solver", "Eigen::SimplicialLDLT"}}, *logger);
+    solver->solve(A, b, integer_vars, x);
+
+    std::cout << "x = " << x.transpose() << '\n'
+              << solver->info().dump(2) << '\n';
+    // The relaxed solution is (1/11, 7/11). Fixing x[1] to 1 gives x[0] = 0.
+    return x.allFinite() && x[1] == std::round(x[1])
+                   && std::abs(x[1] - 1.0) < 1e-10
+                   && std::abs((A * x - b)[0]) < 1e-10 ? 0 : 1;
 }
 ```
 
-- `rounding`: `multiple` (several variables per step), `iterative` (one per step), `direct` (all at once, from the relaxed solution), or `none` (the relaxed solution, no rounding).
-- `multiple_rounding_threshold`: bound on the sum of the rounding errors of the variables rounded in one step (the first one is always rounded).
-- `initial_full_solve`: compute the relaxed solution with a full solve; otherwise start from the given `x` and update it.
-- `final_full_solve`: solve again once every integer variable is fixed.
-- `full_solve_fallback`: use a full solve when the iterative levels do not converge; otherwise leave the solution as they leave it.
-- `full_solve_residual_tolerance`: a full solve whose relative residual `max|Ax - b| / max|b|` is larger fails (singular or badly conditioned system).
-- `local_gauss_seidel`, `conjugate_gradient`: the iterative levels, converged when every residual `|b_k - (Ax)_k|` is at most `tolerance`; `max_iterations` 0 disables a level. The conjugate gradient is Jacobi preconditioned.
+`info()` reports rounding steps, update counts, iteration counts, full solves, relaxed and final energies, and timings. It also records updates for which no enabled level converged. The original residual need only vanish on free variables: fixing an integer variable replaces its equation.
 
-The defaults are the paper's orientation field settings (tolerance 1e-3, 100000 Gauss-Seidel and 50 conjugate gradient iterations). For problems where every rounding has a global effect the paper suggests no local Gauss-Seidel (`max_iterations` 0).
+Custom rounding policies derive from [RoundingPolicy](src/polysolve/mixed_integer/RoundingPolicy.hpp). `propose(var, value)` supplies the candidate used to rank rounding errors; `commit(var, value)` selects the integer actually fixed and may update policy state. Pass a policy pointer as the last argument to `solve` and keep it alive during the call.
 
-`info()` reports the rounding steps, how many updates each level did, the iterations, the full solves, the energies of the relaxed and the final solution, and timings.
+## Parameter reference
 
-### Rounding policy
+The JSON specifications are the source of truth for parameter descriptions, types, choices, ranges, and defaults. The website reference is generated with JSON Specification Engine's `spec2html.py`:
 
-The rounding can be customized with a `RoundingPolicy`: `propose(var, value)` returns the integer the variable would be fixed to, and `commit(var, value)` the one it is fixed to. The solver ranks the free integer variables by `|propose(var, x_var) - x_var|`, applies the threshold rule to these errors, and fixes the chosen variables to the committed values, one after the other. The default, `NearestRounding`, rounds to the nearest integer. A policy can keep state, e.g. to avoid an integer combination that it forbids:
+| Solver | Generated reference | Source specification |
+| --- | --- | --- |
+| Linear | [Linear parameters](https://polyfem.github.io/polysolve-reference/linear/) | [linear-solver-spec.json](linear-solver-spec.json) |
+| Nonlinear | [Nonlinear parameters](https://polyfem.github.io/polysolve-reference/nonlinear/) | [nonlinear-solver-spec.json](nonlinear-solver-spec.json) |
+| Mixed-integer | [Mixed-integer parameters](https://polyfem.github.io/polysolve-reference/mixed-integer/) | [mixed-integer-solver-spec.json](mixed-integer-solver-spec.json) |
 
-```c++
-class MyPolicy : public polysolve::mixed_integer::RoundingPolicy
-{
-public:
-    std::int64_t propose(int var, double value) override { return std::llround(value); }
-    std::int64_t commit(int var, double value) override { /* record */ return propose(var, value); }
-};
+Settings for each linear backend live under its solver name, beside `solver` and `precond`. Nonlinear strategy settings, line search, box constraints, and advanced settings are grouped in the nonlinear object. Mixed-integer settings are passed separately from the linear solver settings used for full solves.
 
-MyPolicy policy;
-solver->solve(A, b, integer_vars, x, &policy);
-```
+The linear solver and preconditioner defaults and available choices are resolved at runtime from the compiled backends. The empty strings in the source specification are placeholders: inspect `default_solver()`, `default_precond()`, `available_solvers()`, and `available_preconds()` for your build. Unknown options are rejected by the JSON factories when strict validation is enabled.
 
-Linear equality constraints (Section 2 of the paper) are not supported yet.
+## Maintaining the documentation
 
-
-# Parameters
-
-Polysolve uses a json file to provide parameters to the individual solvers. The following template can be used as a starting points, and a more detailed explanation of the parameters is below.
-
-```json
-{
-    "Eigen::LeastSquaresConjugateGradient": {
-        "max_iter": 1000,
-        "tolerance": 1e-6
-    },
-    "Eigen::DGMRES": {
-        "max_iter": 1000,
-        "tolerance": 1e-6
-    },
-    "Eigen::ConjugateGradient": {
-        "max_iter": 1000,
-        "tolerance": 1e-6
-    },
-    "Eigen::BiCGSTAB": {
-        "max_iter": 1000,
-        "tolerance": 1e-6
-    },
-    "Eigen::GMRES": {
-        "max_iter": 1000,
-        "tolerance": 1e-6
-    },
-    "Eigen::MINRES": {
-        "max_iter": 1000,
-        "tolerance": 1e-6
-    },
-    "Pardiso": {
-        "mtype": -1
-    },
-    "Hypre": {
-        "max_iter": 1000,
-        "pre_max_iter": 1000,
-        "tolerance": 1e-6
-    },
-    "AMGCL": {
-        "precond": {
-            "relax": {
-                "degree": 16,
-                "type": "chebyshev",
-                "power_iters": 100,
-                "higher": 2,
-                "lower": 0.008333333333,
-                "scale": true
-            },
-            "class": "amg",
-            "max_levels": 6,
-            "direct_coarse": false,
-            "ncycle": 2,
-            "coarsening": {
-                "type": "smoothed_aggregation",
-                "estimate_spectral_radius": true,
-                "relax": 1,
-                "aggr": {
-                    "eps_strong": 0
-                }
-            }
-        },
-        "solver": {
-            "tol": 1e-10,
-            "maxiter": 1000,
-            "type": "cg"
-        }
-    }
-}
-```
-
-###  Iterative solvers (AMGCL, Eigen Internal Solvers, HYPRE)
-
- - `max_iter` controls the solver's iterations, default `1000`
- - `conv_tol`, `tolerance` controls the convergence tolerance, default `1e-10`
-
-#### Hypre Only
-
-- `pre_max_iter`, number of pre iterations, default `1`
-- `use_gpu`, solve on the GPU (the current CUDA device, as a single rank), default `false`. Needs `POLYSOLVE_WITH_CUDA=ON`.
-
-When built with `POLYSOLVE_WITH_MPI=ON`, Hypre splits the rows across [nano-mpi](https://github.com/danielepanozzo/nano-mpi) ranks, which are threads of the calling process, so no `mpirun` is needed. `NANOMPI_NUM_RANKS` sets the number of ranks; the default is the number of cores.
-
-#### AMGCL Only
-
-The default parameters of the AMGCL solver are:
-```json
-{
-    "precond": {
-        "relax": {
-            "degree": 16,
-            "type": "chebyshev",
-            "power_iters": 100,
-            "higher": 2,
-            "lower": 0.008333333333,
-            "scale": true
-        },
-        "class": "amg",
-        "max_levels": 6,
-        "direct_coarse": false,
-        "ncycle": 2,
-        "coarsening": {
-            "type": "smoothed_aggregation",
-            "estimate_spectral_radius": true,
-            "relax": 1,
-            "aggr": {
-                "eps_strong": 0
-            }
-        }
-    },
-    "solver": {
-        "tol": 1e-10,
-        "maxiter": 1000,
-        "type": "cg"
-    }
-}
-```
-
-For a more details and options refer to the [AMGCL documentation](https://amgcl.readthedocs.io/en/latest/components.html).
-
-### Pardiso
-
-`mtype`, sets the matrix type, default 11
-
-| mtype | Description                             |
-| ----- | --------------------------------------- |
-| 1     | real and structurally symmetric         |
-| 2     | real and symmetric positive definite    |
-| -2    | real and symmetric indefinite           |
-| 3     | complex and structurally symmetric      |
-| 4     | complex and Hermitian positive definite |
-| -4    | complex and Hermitian indefinite        |
-| 6     | complex and symmetric                   |
-| 11    | real and nonsymmetric                   |
-| 13    | complex and nonsymmetric                |
+Edit the explanations and examples here, and parameter documentation in the three specifications. CI extracts, compiles, and executes every C++ example in this README, generates the parameter references, and builds the C++ API with Doxygen. The website publishes this README automatically. See [documentation maintenance](https://github.com/polyfem/polysolve/blob/main/docs/README.md) for local generation and deployment setup.
 
 ## Troubleshooting
 
-### Compilation error: `use of undeclared identifier 'SuiteSparse_config'`
-
-This error is cause by having a more recent version of SuiteSparse (`≥ v7.0.0`) installed on your system than the version we download and build. We use [@sergiud's fork of SuiteSparse](https://github.com/sergiud/SuiteSparse) which includes CMake support. However, the fork is not up to date with the latest version of SuiteSparse (currently `v5.12.0` while the [official release](https://github.com/DrTimothyAldenDavis/SuiteSparse) is at version `v7.0.1`). Version `v7.0.0` changed the `SuiteSparse_config.h` header and no longer includes the necessary struct definitions.
-
-#### Solution
-
-For now, if you can, please downgrade (`< v7.0.0`) or uninstall your system version of SuiteSparse. In the meantime, we will work with the SuiteSparse developers to resolve this issue.
+If compilation reports an undeclared `SuiteSparse_config`, check which SuiteSparse headers and libraries CMake selected. Mixing system headers with a different fetched SuiteSparse version can cause this error. Use matching headers and libraries, or disable the affected optional backends and start with the Eigen-only configuration above.

@@ -31,6 +31,11 @@ namespace polysolve::linear
     ///                                 system. }
     /// @param[in]     dirichlet_nodes  { List of ids of Dirichlet nodes }
     /// @param[in,out] x                { Unknown vector }
+    /// @param[in] precond_num Size passed to the solver's symbolic analysis.
+    /// @param[in] save_path Optional path at which to save the modified matrix.
+    /// @param[in] compute_spectrum Estimate extremal eigenvalues with Spectra.
+    /// @param[in] remove_zero_cols Remove zero columns and their corresponding rows before solving.
+    /// @param[in] skip_last_cols When removing zero columns, test the leading block and retain the final variable.
     ///
     Eigen::Vector4d dirichlet_solve(Solver &solver, StiffnessMatrix &A,
                                     Eigen::VectorXd &b, const std::vector<int> &dirichlet_nodes, Eigen::VectorXd &x,

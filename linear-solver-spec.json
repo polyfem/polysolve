@@ -26,13 +26,13 @@
         "pointer": "/enable_overwrite_solver",
         "default": false,
         "type": "bool",
-        "doc": "If solver name is not present, falls back to default"
+        "doc": "Allow an unavailable, invalid, or absent solver selection to fall back to the default backend compiled into this build."
     },
     {
         "pointer": "/solver",
         "default": "",
         "type": "string",
-        "doc": "Linear solver type.",
+        "doc": "Linear solver backend. The factory replaces the empty-string default and the available choices according to the compiled backends. Query Solver::default_solver() and Solver::available_solvers() for this build.",
         "options": [
             "Eigen::SimplicialLDLT",
             "Eigen::SimplicialLLT",
@@ -61,7 +61,7 @@
         "pointer": "/precond",
         "default": "",
         "type": "string",
-        "doc": "Preconditioner used if using an iterative linear solver.",
+        "doc": "Preconditioner for Eigen iterative solvers. The factory resolves the empty-string default and available choices at runtime; query Solver::default_precond() and Solver::available_preconds(). Other backends configure preconditioning in their own settings.",
         "options": [
             "Eigen::IdentityPreconditioner",
             "Eigen::DiagonalPreconditioner",
@@ -251,7 +251,7 @@
             11,
             13
         ],
-        "doc": "Matrix type."
+        "doc": "Pardiso matrix type code: for example, 2 for real symmetric positive definite, -2 for real symmetric indefinite, or 11 for real nonsymmetric. Select a type consistent with the matrix and backend."
     },
     {
         "pointer": "/Hypre/max_iter",
@@ -263,7 +263,7 @@
         "pointer": "/Hypre/pre_max_iter",
         "default": 1,
         "type": "int",
-        "doc": "Maximum number of pre iterations."
+        "doc": "Maximum number of BoomerAMG iterations per preconditioner application."
     },
     {
         "pointer": "/Hypre/tolerance",
@@ -281,13 +281,13 @@
         "pointer": "/Hypre/interp_rbms",
         "default": false,
         "type": "bool",
-        "doc": "Whether or not to interp rbms."
+        "doc": "Reserved option: currently ignored with a warning because the node positions required for rigid-body-mode interpolation are not provided to this wrapper."
     },
     {
         "pointer": "/Hypre/nodal_coarsening",
         "default": false,
         "type": "bool",
-        "doc": "Whether or not to include nodal coarsening options."
+        "doc": "Enable nodal coarsening for CPU systems with multiple scalar components per node. Ignored with a warning on the GPU."
     },
     {
         "pointer": "/Hypre/use_gpu",
@@ -318,7 +318,7 @@
             "ncycle",
             "coarsening"
         ],
-        "doc": "Preconditioner settings for the AMGCL."
+        "doc": "AMGCL preconditioner settings, including the multigrid hierarchy, coarsening, and smoother."
     },
     {
         "pointer": "/AMGCL/solver/maxiter",
@@ -350,7 +350,7 @@
             "lower",
             "scale"
         ],
-        "doc": "Preconditioner settings for the AMGCL."
+        "doc": "Smoother used by the AMG preconditioner."
     },
     {
         "pointer": "/AMGCL/precond/class",
@@ -410,19 +410,19 @@
         "pointer": "/AMGCL/precond/relax/higher",
         "default": 2,
         "type": "float",
-        "doc": "Higher level relaxation."
+        "doc": "Multiplier for the estimated upper spectral bound used by the Chebyshev smoother."
     },
     {
         "pointer": "/AMGCL/precond/relax/lower",
         "default": 0.008333333333,
         "type": "float",
-        "doc": "Lower level relaxation."
+        "doc": "Lower spectral bound as a fraction of the upper bound for the Chebyshev smoother."
     },
     {
         "pointer": "/AMGCL/precond/relax/scale",
         "default": true,
         "type": "bool",
-        "doc": "Scale."
+        "doc": "Scale the matrix by its diagonal when constructing the Chebyshev smoother."
     },
     {
         "pointer": "/AMGCL/precond/coarsening/type",
@@ -455,7 +455,7 @@
         "pointer": "/AMGCL/precond/coarsening/aggr/eps_strong",
         "default": 0,
         "type": "float",
-        "doc": "Aggregation epsilon strong."
+        "doc": "Strong-connection threshold used when forming aggregates."
     },
     {
         "pointer": "/MAS",

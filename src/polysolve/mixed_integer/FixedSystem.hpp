@@ -24,7 +24,7 @@ namespace polysolve::mixed_integer
         using Index = StiffnessMatrix::StorageIndex;
 
         /// @param A Symmetric matrix, with both triangles stored. Asymmetries of rounding
-        ///          error size (relative 1e-8) are averaged away.
+        ///          error size (relative 1e-8 within each coefficient pair) are averaged away.
         /// @param b Right-hand side
         /// @throws std::invalid_argument if A is not square or not symmetric, or if b has the
         ///         wrong size

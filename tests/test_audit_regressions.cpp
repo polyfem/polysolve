@@ -564,4 +564,37 @@ TEST_CASE("audit-amgcl-nonsymmetric-storage", "[audit][linear]")
     CHECK((A * x - b).norm() < 1e-10);
     CHECK((x - Vector::Ones(n)).norm() < 1e-10);
 }
+
+TEST_CASE("audit-amgcl-tolerance-setter", "[audit][linear]")
+{
+    const int block_size = GENERATE(1, 2, 3);
+    const bool before_factorization = GENERATE(false, true);
+    const int n = 60 * block_size;
+    StiffnessMatrix A(n, n);
+    for (int i = 0; i < n; ++i)
+        A.insert(i, i) = 1 + i / block_size;
+    A.makeCompressed();
+    auto solver = linear::Solver::create("AMGCL", "");
+    solver->set_block_size(block_size);
+    solver->set_parameters({{"AMGCL", {{"solver", {{"type", "cg"}, {"tol", 0.5}}}, {"precond", {{"class", "dummy"}}}}}});
+    if (before_factorization)
+        solver->set_tolerance(1e-12);
+    solver->analyze_pattern(A, n);
+    solver->factorize(A);
+    const Vector b = Vector::Ones(n);
+    Vector x = Vector::Zero(n);
+    if (!before_factorization)
+    {
+        solver->solve(b, x);
+        CHECK((A * x - b).norm() / b.norm() > 1e-4);
+        json before, after;
+        solver->get_info(before);
+        solver->set_tolerance(1e-12);
+        solver->get_info(after);
+        CHECK(after["final_res_norm"] == before["final_res_norm"]);
+        x.setZero();
+    }
+    solver->solve(b, x);
+    CHECK((A * x - b).norm() / b.norm() < 1e-10);
+}
 #endif

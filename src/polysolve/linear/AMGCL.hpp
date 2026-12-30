@@ -73,7 +73,7 @@ namespace polysolve::linear
         // Solve the linear system Ax = b
         virtual void solve(const Ref<const VectorXd> b, Ref<VectorXd> x) override;
 
-        virtual void set_tolerance(const double tol) override {residual_error_ = tol;}
+        void set_tolerance(const double tol) override;
 
         // Name of the solver type (for debugging purposes)
         virtual std::string name() const override { return "AMGCL_Block" + std::to_string(BLOCK_SIZE); }
@@ -81,10 +81,10 @@ namespace polysolve::linear
     private:
         typedef amgcl::static_matrix<double, BLOCK_SIZE, BLOCK_SIZE> dmat_type; // matrix value type in double precision
         using Backend = amgcl::backend::builtin<dmat_type>;
-        using Solver = amgcl::make_solver<
-            amgcl::runtime::preconditioner<Backend>,
-            amgcl::runtime::solver::wrapper<Backend>>;
-        std::unique_ptr<Solver> solver_;
+        using Preconditioner = amgcl::runtime::preconditioner<Backend>;
+        using IterativeSolver = amgcl::runtime::solver::wrapper<Backend>;
+        std::unique_ptr<Preconditioner> preconditioner_;
+        std::unique_ptr<IterativeSolver> solver_;
         json params_;
         typename Backend::params backend_params_;
         int precond_num_;
@@ -140,15 +140,17 @@ namespace polysolve::linear
         // Solve the linear system Ax = b
         virtual void solve(const Ref<const VectorXd> b, Ref<VectorXd> x) override;
 
+        void set_tolerance(const double tol) override;
+
         // Name of the solver type (for debugging purposes)
         virtual std::string name() const override { return "AMGCL"; }
 
     private:
         using Backend = amgcl::backend::builtin<double>;
-        using Solver = amgcl::make_solver<
-            amgcl::runtime::preconditioner<Backend>,
-            amgcl::runtime::solver::wrapper<Backend>>;
-        std::unique_ptr<Solver> solver_;
+        using Preconditioner = amgcl::runtime::preconditioner<Backend>;
+        using IterativeSolver = amgcl::runtime::solver::wrapper<Backend>;
+        std::unique_ptr<Preconditioner> preconditioner_;
+        std::unique_ptr<IterativeSolver> solver_;
         json params_;
         typename Backend::params backend_params_;
         int precond_num_;

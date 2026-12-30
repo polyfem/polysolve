@@ -90,6 +90,15 @@ namespace polysolve::linear
                 }
             }
         }
+
+        boost::property_tree::ptree property_tree(const json &params)
+        {
+            std::stringstream stream;
+            stream << params;
+            boost::property_tree::ptree result;
+            boost::property_tree::read_json(stream, result);
+            return result;
+        }
     } // namespace
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -125,6 +134,15 @@ namespace polysolve::linear
     void AMGCL::set_block_size(int block_size)
     {
         block_size_ = block_size;
+    }
+
+    void AMGCL::set_tolerance(const double tol)
+    {
+        params_["solver"]["tol"] = tol;
+        block2_solver_.set_tolerance(tol);
+        block3_solver_.set_tolerance(tol);
+        if (solver_)
+            solver_ = std::make_unique<IterativeSolver>(amgcl::backend::rows(preconditioner_->system_matrix()), property_tree(params_["solver"]), backend_params_);
     }
 
     void AMGCL::get_info(json &params) const
@@ -180,7 +198,10 @@ namespace polysolve::linear
         boost::property_tree::ptree pt_params;
         boost::property_tree::read_json(ss_params, pt_params);
         auto A = std::tie(numRows, ia, ja, a);
-        solver_ = std::make_unique<Solver>(A, pt_params);
+        auto preconditioner = std::make_unique<Preconditioner>(A, pt_params.get_child("precond"), backend_params_);
+        auto solver = std::make_unique<IterativeSolver>(numRows, pt_params.get_child("solver"), backend_params_);
+        preconditioner_ = std::move(preconditioner);
+        solver_ = std::move(solver);
         iterations_ = 0;
         residual_error_ = 0;
     }
@@ -208,7 +229,7 @@ namespace polysolve::linear
         auto x_b = Backend::copy_vector(x, backend_params_);
 
         assert(solver_ != nullptr);
-        std::tie(iterations_, residual_error_) = (*solver_)(*rhs_b, *x_b);
+        std::tie(iterations_, residual_error_) = (*solver_)(*preconditioner_, *rhs_b, *x_b);
 
         std::copy(&(*x_b)[0], &(*x_b)[0] + result.size(), result.data());
     }
@@ -233,6 +254,14 @@ namespace polysolve::linear
     void AMGCL_Block<BLOCK_SIZE>::set_parameters(const json &params)
     {
         set_params(params, params_);
+    }
+
+    template <int BLOCK_SIZE>
+    void AMGCL_Block<BLOCK_SIZE>::set_tolerance(const double tol)
+    {
+        params_["solver"]["tol"] = tol;
+        if (solver_)
+            solver_ = std::make_unique<IterativeSolver>(amgcl::backend::rows(preconditioner_->system_matrix()), property_tree(params_["solver"]), backend_params_);
     }
 
     template <int BLOCK_SIZE>
@@ -273,7 +302,10 @@ namespace polysolve::linear
 
         auto A = std::tie(numRows, ia, ja, a);
         auto Ab = amgcl::adapter::block_matrix<dmat_type>(A);
-        solver_ = std::make_unique<Solver>(Ab, pt_params);
+        auto preconditioner = std::make_unique<Preconditioner>(Ab, pt_params.get_child("precond"), backend_params_);
+        auto solver = std::make_unique<IterativeSolver>(amgcl::backend::rows(Ab), pt_params.get_child("solver"), backend_params_);
+        preconditioner_ = std::move(preconditioner);
+        solver_ = std::move(solver);
         iterations_ = 0;
         residual_error_ = 0;
     }
@@ -293,7 +325,7 @@ namespace polysolve::linear
         auto x_b = amgcl::backend::reinterpret_as_rhs<dmat_type>(x);
 
         assert(solver_ != nullptr);
-        std::tie(iterations_, residual_error_) = (*solver_)(rhs_b, x_b);
+        std::tie(iterations_, residual_error_) = (*solver_)(*preconditioner_, rhs_b, x_b);
         for (size_t i = 0; i < rhs.size() / BLOCK_SIZE; i++)
             for (size_t j = 0; j < BLOCK_SIZE; j++)
             {

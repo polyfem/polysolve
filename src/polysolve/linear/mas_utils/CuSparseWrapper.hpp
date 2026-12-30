@@ -4,12 +4,21 @@
 
 #include <cusparse.h>
 
+#include <stdexcept>
+#include <string>
+
 // --------------------------------------------------------------
 // RAII wrapper for varous cuSparse handle
 // --------------------------------------------------------------
 
 namespace polysolve::linear::mas
 {
+    inline void check_cusparse(const cusparseStatus_t status)
+    {
+        if (status != CUSPARSE_STATUS_SUCCESS)
+            throw std::runtime_error(std::string("[MAS] cuSPARSE error: ") + cusparseGetErrorString(status));
+    }
+
     class CuSparseHandle
     {
     public:
@@ -17,7 +26,7 @@ namespace polysolve::linear::mas
 
         CuSparseHandle()
         {
-            cusparseCreate(&raw);
+            check_cusparse(cusparseCreate(&raw));
         }
 
         ~CuSparseHandle()
@@ -51,7 +60,7 @@ namespace polysolve::linear::mas
 
         CuSparseConstVec(ctd::span<const double> vec)
         {
-            cusparseCreateConstDnVec(&raw, vec.size(), vec.data(), CUDA_R_64F);
+            check_cusparse(cusparseCreateConstDnVec(&raw, vec.size(), vec.data(), CUDA_R_64F));
         }
 
         ~CuSparseConstVec()
@@ -86,7 +95,7 @@ namespace polysolve::linear::mas
 
         CuSparseVec(ctd::span<double> vec)
         {
-            cusparseCreateDnVec(&raw, vec.size(), vec.data(), CUDA_R_64F);
+            check_cusparse(cusparseCreateDnVec(&raw, vec.size(), vec.data(), CUDA_R_64F));
         }
 
         ~CuSparseVec()
@@ -124,7 +133,7 @@ namespace polysolve::linear::mas
         {
             if (mat.block_dim == 1)
             {
-                cusparseCreateConstCsr(&raw,
+                check_cusparse(cusparseCreateConstCsr(&raw,
                                        mat.dim,
                                        mat.dim,
                                        mat.non_zeros,
@@ -134,11 +143,11 @@ namespace polysolve::linear::mas
                                        CUSPARSE_INDEX_32I,
                                        CUSPARSE_INDEX_32I,
                                        CUSPARSE_INDEX_BASE_ZERO,
-                                       CUDA_R_64F);
+                                       CUDA_R_64F));
             }
             else
             {
-                cusparseCreateConstBsr(&raw,
+                check_cusparse(cusparseCreateConstBsr(&raw,
                                        mat.dim,
                                        mat.dim,
                                        mat.non_zeros,
@@ -151,7 +160,7 @@ namespace polysolve::linear::mas
                                        CUSPARSE_INDEX_32I,
                                        CUSPARSE_INDEX_BASE_ZERO,
                                        CUDA_R_64F,
-                                       CUSPARSE_ORDER_ROW);
+                                       CUSPARSE_ORDER_ROW));
             }
         }
 

@@ -83,6 +83,7 @@ void MMAAux::SolveDIP(double *x)
         mu[j] = 1.0;
     }
 
+    barrier = 1.0;
     const double tol = epsimin; // 1.0e-9*sqrt(m+n);
     double epsi = 1.0;
     double err = 1.0;
@@ -134,6 +135,8 @@ void MMAAux::SolveDIP(double *x)
             // Compute KKT res
             err = DualResidual(x, epsi);
         }
+        if (loop > 0 && err <= 0.9 * epsi)
+            barrier = epsi;
         epsi = epsi * 0.1;
     }
 }
@@ -389,8 +392,8 @@ void MMAAux::GenSub(const double *xval, const double *dfdx, const double *gx, co
 #endif
         for (int i = 0; i < n; i++)
         {
-            low[i] = xval[i] - asyminit * (xmax[i] - xmin[i]);
-            upp[i] = xval[i] + asyminit * (xmax[i] - xmin[i]);
+            low[i] = xval[i] - asyminit * std::max(xmamieps, xmax[i] - xmin[i]); // not empty for a frozen variable
+            upp[i] = xval[i] + asyminit * std::max(xmamieps, xmax[i] - xmin[i]);
         }
     }
     else

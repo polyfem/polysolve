@@ -93,7 +93,14 @@ namespace polysolve::nonlinear
 
         for (const auto &strategy : m_strategies)
             if (const auto mma = std::dynamic_pointer_cast<MMA>(strategy))
-                return mma->kkt_residual(x, grad, min, max);
+            {
+                const double stationarity = mma->lagrangian_stationarity(x, grad, min, max);
+                // Complementarity cannot go below the accuracy of the dual solve of MMA: only count what exceeds it.
+                const double complementarity = mma->complementarity_violation(x);
+                if (complementarity <= std::max(constraint_tol_, mma->complementarity_accuracy()))
+                    return stationarity;
+                return std::max(stationarity, complementarity); // in this order, a NaN stationarity is kept
+            }
 
         return ((x - grad).cwiseMax(min).cwiseMin(max) - x).norm();
         // Eigen::VectorXd proj_grad = grad;

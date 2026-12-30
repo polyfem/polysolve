@@ -28,7 +28,8 @@ namespace polysolve::nonlinear
         double complementarity_accuracy() const;
         /// Norm of the gradient of the Lagrangian, projected on the box.
         double lagrangian_stationarity(const TVector &x, const TVector &grad,
-                                       const TVector &lower_bound, const TVector &upper_bound) const;
+                                       const TVector &lower_bound, const TVector &upper_bound,
+                                       const Problem *problem = nullptr, NormType norm_type = NormType::EUCLIDEAN) const;
 
     private:
         /// Evaluate all the constraints and their gradients at x, once.

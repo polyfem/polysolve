@@ -1543,3 +1543,30 @@ TEST_CASE("audit-part3-stationary-adam-momentum", "[audit][solver]")
     REQUIRE_NOTHROW(solver->minimize(problem, x));
     CHECK(std::abs(x(0)) < 1e-12);
 }
+
+TEST_CASE("audit-part3-norm-selection-and-overrides", "[audit][solver]")
+{
+    const NormType norm = GENERATE(NormType::EUCLIDEAN, NormType::L2, NormType::Linf);
+    AuditQuadratic problem(Matrix::Identity(2, 2), Vector::Zero(2));
+    const Vector g = Vector::Constant(2, 0.8);
+    const double expected = norm == NormType::Linf ? 0.8 : std::sqrt(1.28);
+    CHECK(problem.grad_norm(g, norm) == Approx(expected));
+    CHECK(problem.step_norm(g, norm) == Approx(expected));
+    CHECK(problem.grad_norm(Vector(), norm) == 0);
+    CHECK(problem.step_norm(Vector(), norm) == 0);
+    for (const std::string method : {"L-BFGS-B", "MMA"})
+    {
+        const std::string norm_name = norm == NormType::Linf ? "Linf" : norm == NormType::L2 ? "L2" : "Euclidean";
+        auto solver = BoxConstraintSolver::create(
+            {{"solver", method}, {"norm_type", norm_name}, {"line_search", {{"method", "None"}}},
+             {"box_constraints", {{"bounds", {-2.0, 2.0}}}}}, {}, 1, audit_logger());
+        CHECK(solver->compute_grad_norm(problem, Vector::Zero(2), g) == Approx(expected));
+        class Weighted : public AuditQuadratic
+        {
+        public:
+            Weighted() : AuditQuadratic(Matrix::Identity(2, 2), Vector::Zero(2)) {}
+            double grad_norm(const Vector &g, NormType) const override { return 3 * g.norm(); }
+        } weighted;
+        CHECK(solver->compute_grad_norm(weighted, Vector::Zero(2), g) == Approx(3 * g.norm()));
+    }
+}

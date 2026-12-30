@@ -62,7 +62,8 @@ namespace polysolve::nonlinear
     }
 
     double MMA::lagrangian_stationarity(const TVector &x, const TVector &grad,
-                                        const TVector &lower_bound, const TVector &upper_bound) const
+                                        const TVector &lower_bound, const TVector &upper_bound,
+                                        const Problem *problem, const NormType norm_type) const
     {
         TVector lagrangian_grad = grad;
         if (mma && !constraints_.empty())
@@ -76,7 +77,8 @@ namespace polysolve::nonlinear
             return std::numeric_limits<double>::quiet_NaN();
         // Projection encodes the box-bound normal cone in Lagrangian stationarity.
         // A NaN in any of the gradients propagates to the norm, and stops the solver.
-        return ((x - lagrangian_grad).cwiseMax<Eigen::PropagateNaN>(lower_bound).cwiseMin<Eigen::PropagateNaN>(upper_bound) - x).norm();
+        const TVector projected = (x - lagrangian_grad).cwiseMax<Eigen::PropagateNaN>(lower_bound).cwiseMin<Eigen::PropagateNaN>(upper_bound) - x;
+        return problem ? problem->grad_norm(projected, norm_type) : projected.norm();
     }
 
     bool MMA::compute_boxed_update_direction(

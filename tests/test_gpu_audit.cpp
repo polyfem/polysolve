@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 #include <polysolve/linear/Solver.hpp>
+#include <cmath>
+#include <stdexcept>
 
 // These regressions require the corresponding GPU backend and a CUDA device.
 // They are intentionally separate from the CPU audit regressions.
@@ -49,5 +51,42 @@ TEST_CASE("gpu-audit-cudss-refactorization", "[gpu-audit][gpu][linear][cudss]")
     solver->factorize(A);
     solver->solve(b, x);
     CHECK((A * x - b).norm() < 1e-10);
+}
+#endif
+
+#ifdef POLYSOLVE_WITH_CUSOLVER
+TEST_CASE("gpu-audit-cusolver-resize", "[gpu-audit][gpu][linear][cusolver]")
+{
+    using namespace polysolve;
+    const std::string backend = GENERATE("cuSolverDN", "cuSolverDN_float");
+    const bool sparse_input = GENERATE(false, true);
+    const double tolerance = backend == "cuSolverDN_float" ? 2e-6 : 1e-12;
+    auto solver = linear::Solver::create(backend, "");
+    for (const int n : {2, 5, 3, 8, 2})
+    {
+        Eigen::MatrixXd A = Eigen::MatrixXd::Zero(n, n);
+        for (int i = 0; i < n; ++i)
+        {
+            A(i, i) = 4 + i;
+            if (i + 1 < n)
+            {
+                A(i, i + 1) = -1;
+                A(i + 1, i) = -0.5;
+            }
+        }
+        const Eigen::VectorXd expected = Eigen::VectorXd::LinSpaced(n, -1.25, 2.5);
+        const Eigen::VectorXd b = A * expected;
+        Eigen::VectorXd x = Eigen::VectorXd::Zero(n);
+        if (sparse_input)
+        {
+            const StiffnessMatrix sparse = A.sparseView();
+            REQUIRE_NOTHROW(solver->factorize(sparse));
+        }
+        else
+            REQUIRE_NOTHROW(solver->factorize_dense(A));
+        REQUIRE_NOTHROW(solver->solve(b, x));
+        CHECK((A * x - b).norm() / b.norm() < tolerance);
+        CHECK((x - expected).norm() / expected.norm() < tolerance);
+    }
 }
 #endif

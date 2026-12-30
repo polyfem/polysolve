@@ -9,6 +9,8 @@
 #include <fstream>
 #include <string>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -23,6 +25,34 @@ namespace polysolve::linear
             {
                 throw cudaGetErrorString(code);
             }
+        }
+
+        struct StreamCompletion
+        {
+            cudaStream_t stream;
+            ~StreamCompletion() { cudaStreamSynchronize(stream); }
+        };
+
+        template <typename Value>
+        void reserve_device(Value *&buffer, size_t &capacity, size_t count)
+        {
+            if (count <= capacity)
+                return;
+            if (count > std::numeric_limits<size_t>::max() / sizeof(Value))
+                throw std::overflow_error("cuSolverDN device allocation size overflow");
+            Value *replacement = nullptr;
+            gpuErrchk(cudaMalloc(reinterpret_cast<void **>(&replacement), sizeof(Value) * count));
+            if (buffer)
+            {
+                const cudaError_t error = cudaFree(buffer);
+                if (error != cudaSuccess)
+                {
+                    cudaFree(replacement);
+                    gpuErrchk(error);
+                }
+            }
+            buffer = replacement;
+            capacity = count;
         }
 
         template <typename T>
@@ -119,28 +149,27 @@ namespace polysolve::linear
     template <typename T>
     void CuSolverDN<T>::factorize_dense(const Eigen::MatrixXd &A)
     {
-        numrows = (int)A.rows();
+        if (A.rows() <= 0 || A.rows() != A.cols() || A.rows() > std::numeric_limits<int>::max())
+            throw std::invalid_argument("[cuSolverDN] Expected a nonempty square matrix.");
+        numrows = static_cast<int>(A.rows());
 
-        // copy A to device
-        if (!d_A_alloc)
-        {
-            gpuErrchk(cudaMalloc(reinterpret_cast<void **>(&d_A), sizeof(T) * A.size()));
-        }
-        gpuErrchk(cudaMemcpy(d_A, (const void *)convert<T>(A).data(), sizeof(T) * A.size(), cudaMemcpyHostToDevice));
+        reserve_device(d_A, matrix_capacity, static_cast<size_t>(A.size()));
+        reserve_device(d_Ipiv, pivot_capacity, static_cast<size_t>(numrows));
+        if (!d_info)
+            gpuErrchk(cudaMalloc(reinterpret_cast<void **>(&d_info), sizeof(int)));
+        const auto matrix = convert<T>(A);
+        int info = 0;
+        // Complete queued host-buffer transfers before these locals are
+        // destroyed, including when a later allocation or library call fails.
+        StreamCompletion completion{stream};
+        gpuErrchk(cudaMemcpyAsync(d_A, matrix.data(), sizeof(T) * A.size(), cudaMemcpyHostToDevice, stream));
 
         cusolverDnXgetrf_bufferSize(cuHandle, cuParams, numrows, numrows, cuda_type<T>(), d_A, numrows, cuda_type<T>(), &d_lwork, &h_lwork);
-        if (!d_A_alloc)
-        {
-            gpuErrchk(cudaMalloc(reinterpret_cast<void **>(&d_work), sizeof(T) * d_lwork));
-            gpuErrchk(cudaMalloc(reinterpret_cast<void **>(&h_work), sizeof(T) * h_lwork));
-            gpuErrchk(cudaMalloc(reinterpret_cast<void **>(&d_info), sizeof(int)));
-            gpuErrchk(cudaMalloc(reinterpret_cast<void **>(&d_Ipiv), sizeof(int64_t) * numrows));
-        }
-        int info = 0;
-
+        reserve_device(d_work, device_work_capacity, d_lwork);
+        h_work.resize(h_lwork);
         // factorize
         cusolverStatus_t solvererr = cusolverDnXgetrf(cuHandle, cuParams, numrows, numrows, cuda_type<T>(), d_A,
-                                                      numrows, d_Ipiv, cuda_type<T>(), d_work, d_lwork, h_work, h_lwork, d_info);
+                                                      numrows, d_Ipiv, cuda_type<T>(), d_work, d_lwork, h_work.data(), h_lwork, d_info);
 
         if (solvererr == CUSOLVER_STATUS_INVALID_VALUE)
         {
@@ -148,17 +177,23 @@ namespace polysolve::linear
         }
 
         gpuErrchk(cudaMemcpyAsync(&info, d_info, sizeof(int), cudaMemcpyDeviceToHost, stream));
-
-        d_A_alloc = true;
+        gpuErrchk(cudaStreamSynchronize(stream));
     }
 
     template <typename T>
     void CuSolverDN<T>::solve(const Ref<const VectorXd> b, Ref<VectorXd> x)
     {
+        if (!d_A || !d_info || numrows <= 0)
+            throw std::logic_error("[cuSolverDN] Factorize a matrix before solve.");
+        if (b.size() != numrows || x.size() != numrows)
+            throw std::invalid_argument("[cuSolverDN] RHS and solution dimensions do not match the matrix.");
         // copy b to device
-        if (!d_b_alloc)
-            gpuErrchk(cudaMalloc(reinterpret_cast<void **>(&d_b), sizeof(T) * b.size()));
-        gpuErrchk(cudaMemcpy(d_b, (const void *)convert_vec<T>(b).data(), sizeof(T) * b.size(), cudaMemcpyHostToDevice));
+        reserve_device(d_b, rhs_capacity, static_cast<size_t>(b.size()));
+        const auto rhs = convert_vec<T>(b);
+        Eigen::Matrix<T, Eigen::Dynamic, 1> x_tmp(x.size());
+        int info = 0;
+        StreamCompletion completion{stream};
+        gpuErrchk(cudaMemcpyAsync(d_b, rhs.data(), sizeof(T) * b.size(), cudaMemcpyHostToDevice, stream));
 
         // solve
         cusolverStatus_t solvererr = cusolverDnXgetrs(cuHandle, cuParams, CUBLAS_OP_N, numrows, 1,
@@ -168,15 +203,12 @@ namespace polysolve::linear
         {
             throw std::invalid_argument("CUDA returned invalid value");
         }
-        int info = 0;
         gpuErrchk(cudaMemcpyAsync(&info, d_info, sizeof(int), cudaMemcpyDeviceToHost, stream));
 
         // copy result to x
-        Eigen::Matrix<T, Eigen::Dynamic, 1> x_tmp(x.size());
-        gpuErrchk(cudaMemcpy(x_tmp.data(), d_b, sizeof(T) * x.size(), cudaMemcpyDeviceToHost));
+        gpuErrchk(cudaMemcpyAsync(x_tmp.data(), d_b, sizeof(T) * x.size(), cudaMemcpyDeviceToHost, stream));
+        gpuErrchk(cudaStreamSynchronize(stream));
         x = convert_back<T>(x_tmp);
-
-        d_b_alloc = true;
     }
 
     ////////////////////////////////////////////////////////////////////////////////
@@ -184,22 +216,15 @@ namespace polysolve::linear
     template <typename T>
     CuSolverDN<T>::~CuSolverDN()
     {
-        if (d_A_alloc)
-        {
-            gpuErrchk(cudaFree(d_A));
-
-            gpuErrchk(cudaFree(d_work));
-            gpuErrchk(cudaFree(h_work));
-            gpuErrchk(cudaFree(d_Ipiv));
-            gpuErrchk(cudaFree(d_info));
-        }
-
-        cusolverDnDestroyParams(cuParams);
-        cusolverDnDestroy(cuHandle);
-        cudaStreamDestroy(stream);
-
-        if (d_b_alloc)
-            gpuErrchk(cudaFree(d_b));
+        if (stream) cudaStreamSynchronize(stream);
+        if (d_A) cudaFree(d_A);
+        if (d_b) cudaFree(d_b);
+        if (d_work) cudaFree(d_work);
+        if (d_Ipiv) cudaFree(d_Ipiv);
+        if (d_info) cudaFree(d_info);
+        if (cuParams) cusolverDnDestroyParams(cuParams);
+        if (cuHandle) cusolverDnDestroy(cuHandle);
+        if (stream) cudaStreamDestroy(stream);
 
         cudaDeviceReset();
     }

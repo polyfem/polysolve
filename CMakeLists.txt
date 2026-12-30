@@ -64,11 +64,16 @@ project(PolySolve
         LANGUAGES C CXX) # C: for the checks in FindSuperLU
 
 if(CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "arm64" AND APPLE)
-    set(POLYSOLVE_NOT_ON_APPLE_SILICON OFF)
     set(POLYSOLVE_ON_APPLE_SILICON ON)
 else()
-    set(POLYSOLVE_NOT_ON_APPLE_SILICON ON)
     set(POLYSOLVE_ON_APPLE_SILICON OFF)
+endif()
+
+# The MKL recipe only has binaries for x86-64 Linux and Windows
+if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(POLYSOLVE_WITH_MKL_DEFAULT ON)
+else()
+    set(POLYSOLVE_WITH_MKL_DEFAULT OFF)
 endif()
 
 if(NOT WIN32)
@@ -89,7 +94,7 @@ option(POLYSOLVE_WITH_CHOLMOD       "Enable Cholmod library"                    
 option(POLYSOLVE_WITH_UMFPACK       "Enable UmfPack library"                             ON)
 option(POLYSOLVE_WITH_SUPERLU       "Enable SuperLU library"                             ON)
 option(POLYSOLVE_WITH_SPQR          "Enable SPQR library"                                ON)
-option(POLYSOLVE_WITH_MKL           "Enable MKL library"  ${POLYSOLVE_NOT_ON_APPLE_SILICON})
+option(POLYSOLVE_WITH_MKL           "Enable MKL library"      ${POLYSOLVE_WITH_MKL_DEFAULT})
 option(POLYSOLVE_WITH_CUSOLVER      "Enable cuSOLVER library"                           OFF)
 option(POLYSOLVE_WITH_PARDISO       "Enable Pardiso library"                            OFF)
 option(POLYSOLVE_WITH_HYPRE         "Enable hypre"                                       ON)
@@ -285,12 +290,12 @@ if(POLYSOLVE_WITH_CUDA AND NOT POLYSOLVE_LARGE_INDEX)
   target_compile_definitions(polysolve_linear PUBLIC POLYSOLVE_WITH_CUDSS)
 endif()
 
-if(POLYSOLVE_WITH_CUDA AND NOT POLYSOLVE_LARGE_INDEX)
+if(POLYSOLVE_WITH_CUDA AND POLYSOLVE_WITH_HYPRE AND NOT POLYSOLVE_LARGE_INDEX)
   target_compile_definitions(polysolve PUBLIC POLYSOLVE_WITH_GPU_HYBRID)
   target_compile_definitions(polysolve_linear PUBLIC POLYSOLVE_WITH_GPU_HYBRID)
 endif()
 
-if(POLYSOLVE_WITH_MPI AND NOT POLYSOLVE_LARGE_INDEX)
+if(POLYSOLVE_WITH_MPI AND POLYSOLVE_WITH_HYPRE AND NOT POLYSOLVE_LARGE_INDEX)
   target_compile_definitions(polysolve PUBLIC POLYSOLVE_WITH_CPU_HYBRID)
   target_compile_definitions(polysolve_linear PUBLIC POLYSOLVE_WITH_CPU_HYBRID)
 endif()
@@ -547,16 +552,23 @@ endif()
 
 set(POLYSOLVE_GENERATED_SPEC_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/polysolve")
 
+# jse depends on every JSON file below the directory of its input. In the source directory these
+# include the test data, which is downloaded during the build: a copy in a directory of its own.
+set(POLYSOLVE_SPEC_DIR "${CMAKE_CURRENT_BINARY_DIR}/specs")
+foreach(spec IN ITEMS linear nonlinear mixed-integer)
+    configure_file("${PROJECT_SOURCE_DIR}/${spec}-solver-spec.json" "${POLYSOLVE_SPEC_DIR}/${spec}-solver-spec.json" COPYONLY)
+endforeach()
+
 jse_add_spec(linear_spec
 	ALIAS polysolve::linear::spec
-    INPUT "${PROJECT_SOURCE_DIR}/linear-solver-spec.json"
+    INPUT "${POLYSOLVE_SPEC_DIR}/linear-solver-spec.json"
     OUTPUT "${POLYSOLVE_GENERATED_SPEC_DIR}/linear-solver-spec.hpp"
     NAMESPACE "jse::embed::linear_spec::solver_spec"
 )
 
 jse_add_spec(non_linear_spec
 	ALIAS polysolve::polysolve::spec
-    INPUT "${PROJECT_SOURCE_DIR}/nonlinear-solver-spec.json"
+    INPUT "${POLYSOLVE_SPEC_DIR}/nonlinear-solver-spec.json"
     OUTPUT "${POLYSOLVE_GENERATED_SPEC_DIR}/nonlinear-solver-spec.hpp"
     NAMESPACE "jse::embed::non_linear_spec::solver_spec"
 )
@@ -567,7 +579,7 @@ target_link_libraries(polysolve PUBLIC polysolve::polysolve::spec)
 if(POLYSOLVE_WITH_MIXED_INTEGER)
     jse_add_spec(mixed_integer_spec
         ALIAS polysolve::mixed_integer::spec
-        INPUT "${PROJECT_SOURCE_DIR}/mixed-integer-solver-spec.json"
+        INPUT "${POLYSOLVE_SPEC_DIR}/mixed-integer-solver-spec.json"
         OUTPUT "${POLYSOLVE_GENERATED_SPEC_DIR}/mixed-integer-solver-spec.hpp"
         NAMESPACE "jse::embed::mixed_integer_spec::solver_spec"
     )

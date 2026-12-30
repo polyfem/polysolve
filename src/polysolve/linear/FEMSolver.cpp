@@ -50,7 +50,7 @@ namespace polysolve::linear
 
             return res;
 #else
-            return Eigen::Vector4d();
+            return Eigen::Vector4d::Constant(std::numeric_limits<double>::quiet_NaN());
 #endif
         }
 

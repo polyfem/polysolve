@@ -721,3 +721,18 @@ TEST_CASE("audit-fem-reduced-block-split", "[audit][linear]")
     CHECK(solver.observed_split == 1);
     CHECK((x - (Vector(3) << 0, 1, 1).finished()).norm() < 1e-12);
 }
+
+#ifndef POLYSOLVE_WITH_SPECTRA
+TEST_CASE("audit-unavailable-spectrum", "[audit][linear]")
+{
+    StiffnessMatrix A(5, 5);
+    A.setIdentity();
+    Vector b = Vector::Ones(5), x = Vector::Zero(5);
+    auto solver = linear::Solver::create("Eigen::SimplicialLDLT", "");
+    Eigen::Vector4d spectrum;
+    REQUIRE_NOTHROW(spectrum = linear::dirichlet_solve(*solver, A, b, {}, x, 5, "", true));
+    CHECK((x - Vector::Ones(5)).norm() == 0);
+    for (int i = 0; i < spectrum.size(); ++i)
+        CHECK(std::isnan(spectrum(i)));
+}
+#endif

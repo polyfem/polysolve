@@ -372,6 +372,8 @@ namespace polysolve::nonlinear
             m_current.relXDelta = NaN;
             m_current.newtonDecrement = NaN;
             m_status = checkConvergence(m_stop_rescaled, m_current);
+            if (is_converged_status(m_status) && !is_convergence_allowed(x))
+                m_status = Status::Continue;
             if (m_status != Status::Continue)
                 break;
 
@@ -490,6 +492,8 @@ namespace polysolve::nonlinear
             // --- Check convergence -------------------------------------------
 
             m_status = checkConvergence(m_stop_rescaled, m_current);
+            if (is_converged_status(m_status) && !is_convergence_allowed(x))
+                m_status = Status::Continue;
 
             if (m_status != Status::Continue)
                 break;

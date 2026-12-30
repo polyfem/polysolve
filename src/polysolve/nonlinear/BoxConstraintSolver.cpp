@@ -61,6 +61,7 @@ namespace polysolve::nonlinear
     {
         json box_constraint_params = solver_params["box_constraints"];
         max_change_ = box_constraint_params["max_change"];
+        constraint_tol_ = box_constraint_params["constraint_tol"];
 
         if (box_constraint_params.contains("bounds") && box_constraint_params["bounds"].is_array() && box_constraint_params["bounds"].size() == 2)
         {
@@ -90,6 +91,10 @@ namespace polysolve::nonlinear
         auto min = get_lower_bound(x, false);
         auto max = get_upper_bound(x, false);
 
+        for (const auto &strategy : m_strategies)
+            if (const auto mma = std::dynamic_pointer_cast<MMA>(strategy))
+                return mma->kkt_residual(x, grad, min, max);
+
         return ((x - grad).cwiseMax(min).cwiseMin(max) - x).norm();
         // Eigen::VectorXd proj_grad = grad;
         // for (int i = 0; i < x.size(); i++)
@@ -97,6 +102,18 @@ namespace polysolve::nonlinear
         // 		proj_grad(i) = 0;
 
         // return proj_grad.norm();
+    }
+
+    bool BoxConstraintSolver::is_convergence_allowed(const TVector &x) const
+    {
+        if (x.size() > 0 && ((get_lower_bound(x, false) - x).maxCoeff() > constraint_tol_
+                             || (x - get_upper_bound(x, false)).maxCoeff() > constraint_tol_))
+            return false;
+        for (const auto &strategy : m_strategies)
+            if (const auto mma = std::dynamic_pointer_cast<MMA>(strategy))
+                if (mma->constraint_violation(x) > constraint_tol_)
+                    return false;
+        return true;
     }
 
     Eigen::VectorXd BoxConstraintSolver::get_lower_bound(const Eigen::VectorXd &x,

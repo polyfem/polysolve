@@ -70,6 +70,8 @@ public:
 
     void Reset() { iter = 0; };
 
+    const std::vector<double> &multipliers() const { return lam; }
+
 private:
     int n, m, iter;
 

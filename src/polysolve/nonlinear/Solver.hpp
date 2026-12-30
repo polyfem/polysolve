@@ -105,6 +105,9 @@ namespace polysolve::nonlinear
         }
 
     protected:
+        /// Whether an optimization convergence criterion may terminate at x.
+        virtual bool is_convergence_allowed(const TVector &x) const { return true; }
+
         /// @brief Compute direction in which the argument should be updated
         /// @param objFunc Problem to be minimized
         /// @param x Current input (n x 1)

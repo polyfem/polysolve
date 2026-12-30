@@ -698,7 +698,8 @@
         "type": "object",
         "optional": [
             "bounds",
-            "max_change"
+            "max_change",
+            "constraint_tol"
         ],
         "default": null
     },
@@ -722,6 +723,13 @@
         "pointer": "/box_constraints/bounds/*",
         "type": "float",
         "doc": "Box constraint values on optimization variables."
+    },
+    {
+        "pointer": "/box_constraints/constraint_tol",
+        "default": 1e-8,
+        "type": "float",
+        "min": 0,
+        "doc": "Maximum allowed box and general inequality violation when declaring convergence. MMA gradient criteria measure a KKT residual including projected Lagrangian stationarity, primal feasibility, dual feasibility and complementarity."
     },
     {
         "pointer": "/box_constraints/max_change",

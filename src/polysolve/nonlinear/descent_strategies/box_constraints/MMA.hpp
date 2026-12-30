@@ -21,6 +21,10 @@ namespace polysolve::nonlinear
     public:
         bool is_direction_descent() override { return false; }
 
+        double constraint_violation(const TVector &x) const;
+        double kkt_residual(const TVector &x, const TVector &grad,
+                            const TVector &lower_bound, const TVector &upper_bound) const;
+
     private:
         std::shared_ptr<MMAAux> mma;
 

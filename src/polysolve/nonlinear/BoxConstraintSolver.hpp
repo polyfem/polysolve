@@ -45,6 +45,8 @@ namespace polysolve::nonlinear
         void add_constraint(const std::shared_ptr<Problem> &constraint);
 
     protected:
+        bool is_convergence_allowed(const TVector &x) const override;
+
         bool compute_update_direction(
             Problem &objFunc,
             const TVector &x,
@@ -56,6 +58,7 @@ namespace polysolve::nonlinear
         std::vector<std::shared_ptr<BoxedDescentStrategy>> m_strategies;
 
         Eigen::VectorXd max_change_;
+        double constraint_tol_;
     };
 
 } // namespace polysolve::nonlinear

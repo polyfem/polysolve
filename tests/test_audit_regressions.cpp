@@ -4,6 +4,7 @@
 #include <Eigen/IterativeLinearSolvers>
 
 #include <polysolve/nonlinear/Solver.hpp>
+#include <polysolve/nonlinear/BoxConstraintSolver.hpp>
 #include <polysolve/nonlinear/descent_strategies/ADAM.hpp>
 #include <polysolve/nonlinear/descent_strategies/BFGS.hpp>
 #include <polysolve/nonlinear/descent_strategies/LBFGS.hpp>
@@ -459,4 +460,48 @@ TEST_CASE("audit-callback-snapshots", "[audit][solver]")
     CHECK(problem.callback_error == 0);
     CHECK(iteration_callback_error == 0);
     CHECK(solver->status() == (mode == 0 ? Status::GradNormTolerance : Status::ObjectiveCustomStop));
+}
+
+TEST_CASE("audit-mma-feasibility-and-kkt", "[audit][solver]")
+{
+    const int mode = GENERATE(0, 1, 2, 3, 4);
+    INFO("mode=" << mode);
+    AuditQuadratic problem(Matrix::Identity(1, 1), Vector::Zero(1));
+    json params = {{"solver", "MMA"}, {"line_search", {{"method", "None"}}},
+                   {"box_constraints", {{"bounds", {-2.0, 2.0}}, {"max_change", 4.0}}},
+                   {"grad_norm_tol", 1e-6}, {"first_grad_norm_tol", 1e-6}, {"rel_grad_norm_tol", 0},
+                   {"max_iterations", mode == 4 ? 10 : 200}, {"allow_out_of_iterations", true},
+                   {"allow_non_grad_convergence", true}};
+    if (mode == 2)
+        params["first_grad_norm_tol"] = params["grad_norm_tol"] = 1000;
+    if (mode == 3)
+    {
+        params["first_grad_norm_tol"] = params["grad_norm_tol"] = 0;
+        params["x_delta_tol"] = 2;
+    }
+    auto solver = BoxConstraintSolver::create(params, {}, 1, audit_logger());
+    auto &boxed = dynamic_cast<BoxConstraintSolver &>(*solver);
+    const double required_x = mode == 4 ? 3.0 : 1.0;
+    boxed.add_constraint(std::make_shared<AuditLinearConstraint>(Vector::Constant(1, -1), -required_x));
+    Vector x = Vector::Constant(1, mode == 1 ? 1.0 : 0.0);
+    REQUIRE_NOTHROW(solver->minimize(problem, x));
+    if (mode == 4)
+    {
+        CHECK(solver->status() == Status::IterationLimit);
+        CHECK_FALSE(is_converged_status(solver->status()));
+    }
+    else
+    {
+        CHECK(is_converged_status(solver->status()));
+        CHECK(required_x - x(0) <= 1e-8);
+        if (mode <= 1)
+        {
+            CHECK(solver->status() == Status::GradNormTolerance);
+            CHECK(std::abs(x(0) - 1) < 1e-5);
+            Vector grad;
+            problem.gradient(x, grad);
+            CHECK(grad.norm() > 0.9); // The objective gradient is nonzero at the constrained optimum.
+            CHECK(boxed.compute_grad_norm(problem, x, grad) < 1e-6);
+        }
+    }
 }

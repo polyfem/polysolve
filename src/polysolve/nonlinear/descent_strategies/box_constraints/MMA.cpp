@@ -17,6 +17,41 @@ namespace polysolve::nonlinear
         mma.reset();
     }
 
+    double MMA::constraint_violation(const TVector &x) const
+    {
+        double violation = 0;
+        for (const auto &constraint : constraints_)
+        {
+            constraint->solution_changed(x);
+            const double value = constraint->value(x);
+            if (!std::isfinite(value))
+                return std::numeric_limits<double>::infinity();
+            violation = std::max(violation, value);
+        }
+        return violation;
+    }
+
+    double MMA::kkt_residual(const TVector &x, const TVector &grad,
+                             const TVector &lower_bound, const TVector &upper_bound) const
+    {
+        TVector lagrangian_grad = grad, constraint_grad;
+        double residual = 0;
+        for (int i = 0; i < constraints_.size(); ++i)
+        {
+            constraints_[i]->solution_changed(x);
+            const double value = constraints_[i]->value(x);
+            constraints_[i]->gradient(x, constraint_grad);
+            const double multiplier = mma ? mma->multipliers()[i] : 0;
+            if (!std::isfinite(value) || !std::isfinite(multiplier) || !constraint_grad.allFinite())
+                return std::numeric_limits<double>::infinity();
+            lagrangian_grad += multiplier * constraint_grad;
+            residual = std::max({residual, value, -multiplier, std::abs(multiplier * value)});
+        }
+        // Projection encodes the box-bound normal cone in Lagrangian stationarity.
+        const double stationarity = ((x - lagrangian_grad).cwiseMax(lower_bound).cwiseMin(upper_bound) - x).norm();
+        return std::max(residual, stationarity);
+    }
+
     bool MMA::compute_boxed_update_direction(
         Problem &objFunc,
         const TVector &x,
@@ -36,6 +71,7 @@ namespace polysolve::nonlinear
         dg.setZero(m * x.size());
         for (int i = 0; i < m; i++)
         {
+            constraints_[i]->solution_changed(x);
             g(i) = constraints_[i]->value(x);
             constraints_[i]->gradient(x, gradv);
             dg(Eigen::seqN(i, gradv.size(), m)) = gradv;

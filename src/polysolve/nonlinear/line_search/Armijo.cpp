@@ -10,6 +10,19 @@ namespace polysolve::nonlinear::line_search
         c = params["line_search"]["Armijo"]["c"];
     }
 
+    double Armijo::compute_descent_step_size(
+        const TVector &x, const TVector &delta_x, Problem &objFunc,
+        bool use_grad_norm, double old_energy, const TVector &old_grad,
+        double starting_step_size)
+    {
+        // Momentum strategies can legitimately supply a direction that is not
+        // a descent direction. Reject it so the outer solver can fall back.
+        if (!(delta_x.dot(old_grad) <= 0))
+            return std::numeric_limits<double>::quiet_NaN();
+        return Superclass::compute_descent_step_size(x, delta_x, objFunc, use_grad_norm,
+                                                     old_energy, old_grad, starting_step_size);
+    }
+
     void Armijo::init_compute_descent_step_size(
         const TVector &delta_x,
         const TVector &old_grad)

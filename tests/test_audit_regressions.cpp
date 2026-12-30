@@ -782,3 +782,20 @@ TEST_CASE("audit-energy-consecutive-step-count", "[audit][solver]")
         CHECK(x(0) == Approx(1 - std::pow(0.5, required_steps)));
     }
 }
+
+TEST_CASE("audit-armijo-uphill-direction", "[audit][solver]")
+{
+    const std::string method = GENERATE("Armijo", "RobustArmijo");
+    AuditCachedQuadratic problem(Matrix::Identity(1, 1), Vector::Zero(1));
+    auto solver = Solver::create({{"solver", "ADAM"}, {"line_search", {{"method", method}}}},
+                                 {{"solver", "Eigen::SimplicialLDLT"}}, 1, audit_logger());
+    auto search = solver->line_search();
+    search->set_is_final_strategy(true);
+    search->reset_times();
+    const Vector x = Vector::Ones(1), uphill = Vector::Ones(1);
+    problem.solution_changed(x);
+    CHECK(std::isnan(search->line_search(x, uphill, problem)));
+    CHECK(problem.begins == 1);
+    CHECK(problem.ends == 1);
+    CHECK((problem.last_x - x).norm() == 0);
+}

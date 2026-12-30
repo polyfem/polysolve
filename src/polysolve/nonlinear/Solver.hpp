@@ -129,6 +129,7 @@ namespace polysolve::nonlinear
             m_stop_rescaled.iterations = m_stop.iterations;
             m_stop_rescaled.xDelta = m_stop.xDelta * objFunc.step_norm_rescaling(norm_type);
             m_stop_rescaled.fDelta = m_stop.fDelta * objFunc.energy_norm_rescaling(norm_type);
+            m_stop_rescaled.fDeltaCount = m_stop.fDeltaCount;
             m_stop_rescaled.gradNorm = m_stop.gradNorm * objFunc.grad_norm_rescaling(norm_type);
             m_stop_rescaled.firstGradNorm = m_stop.firstGradNorm * objFunc.grad_norm_rescaling(norm_type);
             m_stop_rescaled.xDeltaDotGrad = m_stop.xDeltaDotGrad * objFunc.energy_norm_rescaling(norm_type);

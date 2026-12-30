@@ -762,3 +762,23 @@ TEST_CASE("audit-fallback-iteration-count", "[audit][solver]")
     CHECK(x(0) == Approx(8));
     CHECK(solver->status() == Status::IterationLimit);
 }
+
+TEST_CASE("audit-energy-consecutive-step-count", "[audit][solver]")
+{
+    const int required_steps = GENERATE(1, 3);
+    AuditQuadratic problem(0.5 * Matrix::Identity(1, 1), Vector::Ones(1));
+    const json params = {{"solver", "GradientDescent"}, {"line_search", {{"method", "None"}}},
+                         {"first_grad_norm_tol", 0}, {"grad_norm_tol", 0}, {"rel_grad_norm_tol", 0},
+                         {"advanced", {{"f_delta_tol", 1}, {"f_delta_step_tol", required_steps}}},
+                         {"allow_non_grad_convergence", true}};
+    auto solver = Solver::create(params, {}, 1, audit_logger());
+    for (int solve = 0; solve < 2; ++solve)
+    {
+        Vector x = Vector::Zero(1);
+        REQUIRE_NOTHROW(solver->minimize(problem, x));
+        CHECK(solver->status() == Status::FDeltaTolerance);
+        CHECK(solver->current_criteria().iterations == required_steps);
+        CHECK(solver->current_criteria().fDeltaCount == required_steps);
+        CHECK(x(0) == Approx(1 - std::pow(0.5, required_steps)));
+    }
+}

@@ -152,7 +152,7 @@
             "interp_rbms",
             "use_gpu"
         ],
-        "doc": "Settings for the Hypre solver. On the CPU, when built with MPI, the rows are split across the nano-mpi ranks (threads of this process); NANOMPI_NUM_RANKS sets how many, and the default is the number of cores."
+        "doc": "Settings for the Hypre solver. On the CPU, when built with MPI, the rows are split across the nano-mpi ranks (threads of this process); NANOMPI_NUM_RANKS sets how many (at most 96), and the default is the number of cores."
     },
     {
         "pointer": "/AMGCL",
@@ -244,12 +244,7 @@
             1,
             2,
             -2,
-            3,
-            4,
-            -4,
-            6,
-            11,
-            13
+            11
         ],
         "doc": "Matrix type."
     },

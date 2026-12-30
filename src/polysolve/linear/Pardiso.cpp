@@ -37,6 +37,9 @@ namespace polysolve::linear
 
     void Pardiso::setType(int _mtype)
     {
+        if (_mtype != 1 && _mtype != 2 && _mtype != -2 && _mtype != 11)
+            throw std::runtime_error("[Pardiso] mtype must be that of a real matrix: 1, 2, -2, or 11.");
+        release(); // with the old mtype: init() resets pt, the only handle to that memory
         mtype = _mtype;
         init();
     }
@@ -148,9 +151,9 @@ namespace polysolve::linear
             int count = 0;
             for (int r = 0; r < K.rows(); ++r)
             {
-                for (int j = K.outerIndexPtr()[r]; j < K.outerIndexPtr()[r + 1]; ++j)
+                for (StiffnessMatrix::InnerIterator it(K, r); it; ++it)
                 {
-                    int c = K.innerIndexPtr()[j];
+                    const int c = it.index();
                     if (!upperOnly || r <= c)
                     {
                         ++count;
@@ -167,9 +170,9 @@ namespace polysolve::linear
             for (int r = 0; r < K.rows(); ++r)
             {
                 ia(r) = count;
-                for (int j = K.outerIndexPtr()[r]; j < K.outerIndexPtr()[r + 1]; ++j)
+                for (StiffnessMatrix::InnerIterator it(K, r); it; ++it)
                 {
-                    int c = K.innerIndexPtr()[j];
+                    const int c = it.index();
                     if (!upperOnly || r <= c)
                     {
                         ja(count++) = c;
@@ -185,12 +188,12 @@ namespace polysolve::linear
             int count = 0;
             for (int r = 0; r < K.rows(); ++r)
             {
-                for (int j = K.outerIndexPtr()[r]; j < K.outerIndexPtr()[r + 1]; ++j)
+                for (StiffnessMatrix::InnerIterator it(K, r); it; ++it)
                 {
-                    int c = K.innerIndexPtr()[j];
+                    const int c = it.index();
                     if (!upperOnly || r <= c)
                     {
-                        a(count++) = K.valuePtr()[j];
+                        a(count++) = it.value();
                     }
                 }
             }
@@ -206,7 +209,6 @@ namespace polysolve::linear
         {
             throw std::runtime_error("[Pardiso] mtype not set.");
         }
-        assert(A.isCompressed());
 
         numRows = (int)A.rows();
         int nnz = countNonZeros(A, isSymmetric());
@@ -413,9 +415,9 @@ namespace polysolve::linear
 
     ////////////////////////////////////////////////////////////////////////////////
 
-    Pardiso::~Pardiso()
+    void Pardiso::release()
     {
-        if (mtype == -1)
+        if (ia.size() == 0) // nothing analyzed yet
         {
             return;
         }
@@ -431,6 +433,14 @@ namespace polysolve::linear
         pardiso(pt, &maxfct, &mnum, &mtype, &phase, &numRows, &ddum, ia.data(),
                 ja.data(), &idum, &nrhs, iparm, &msglvl, &ddum, &ddum, &error, dparm);
 #endif
+        ia.resize(0);
+        ja.resize(0);
+        a.resize(0);
+    }
+
+    Pardiso::~Pardiso()
+    {
+        release();
     }
 
 } // namespace polysolve::linear

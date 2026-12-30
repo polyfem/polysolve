@@ -332,17 +332,12 @@ For a more details and options refer to the [AMGCL documentation](https://amgcl.
 
 `mtype`, sets the matrix type, default 11
 
-| mtype | Description                             |
-| ----- | --------------------------------------- |
-| 1     | real and structurally symmetric         |
-| 2     | real and symmetric positive definite    |
-| -2    | real and symmetric indefinite           |
-| 3     | complex and structurally symmetric      |
-| 4     | complex and Hermitian positive definite |
-| -4    | complex and Hermitian indefinite        |
-| 6     | complex and symmetric                   |
-| 11    | real and nonsymmetric                   |
-| 13    | complex and nonsymmetric                |
+| mtype | Description                          |
+| ----- | ------------------------------------ |
+| 1     | real and structurally symmetric      |
+| 2     | real and symmetric positive definite |
+| -2    | real and symmetric indefinite        |
+| 11    | real and nonsymmetric                |
 
 ## Troubleshooting
 

@@ -617,31 +617,33 @@ namespace polysolve::linear::mas
             int wid = threadIdx.x / BANK_SIZE; // warp id.
             int rid = padded_to_real[tid];     // real id.
 
-            // skip padding.
-            if (rid < 0)
-            {
-                return;
-            }
+            // Padding lanes contribute nothing, but they have to stay in the warp: the
+            // segmented reduction below reads from all lanes up to the end of a segment,
+            // and reading from a lane that has returned is undefined.
+            bool is_real = rid >= 0;
 
             // load residual.
             double r_value[BLOCK_DIM];
 #pragma unroll
             for (int i = 0; i < BLOCK_DIM; ++i)
             {
-                r_value[i] = r[rid * BLOCK_DIM + i];
+                r_value[i] = is_real ? r[rid * BLOCK_DIM + i] : 0.0;
             }
 
-            // Gather padded space.
-#pragma unroll
-            for (int i = 0; i < BLOCK_DIM; ++i)
+            // Gather padded space. It stays zero at the padding.
+            if (is_real)
             {
-                multi_level_r[tid * BLOCK_DIM + i] = r_value[i];
+#pragma unroll
+                for (int i = 0; i < BLOCK_DIM; ++i)
+                {
+                    multi_level_r[tid * BLOCK_DIM + i] = r_value[i];
+                }
             }
 
             // Gather coarse space.
             for (int lv = 0; lv < coarse_level_num; ++lv)
             {
-                int cco_id = coarse_space_map[rid * MAS_MAX_COARSE_LEVEL + lv];
+                int cco_id = is_real ? coarse_space_map[rid * MAS_MAX_COARSE_LEVEL + lv] : -1;
                 int prev_cco_id = cuda::device::warp_shuffle_up<BANK_SIZE>(cco_id, 1).data;
                 bool head = lid == 0 || cco_id != prev_cco_id;
                 int dst_root = (level_offsets[lv + 1] + cco_id) * BLOCK_DIM;
@@ -650,7 +652,7 @@ namespace polysolve::linear::mas
                 {
                     double segment_sum =
                         WarpReduce(reduce_storage[wid][lv][i]).HeadSegmentedSum(r_value[i], head);
-                    if (head)
+                    if (head && is_real)
                     {
                         atomicAdd(multi_level_r.data() + dst_root + i, segment_sum);
                     }

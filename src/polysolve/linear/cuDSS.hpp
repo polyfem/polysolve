@@ -52,6 +52,9 @@ namespace polysolve::linear
         int m_nnz = 0;
         std::vector<int> m_row_offsets, m_column_indices;
         bool m_factorized = false;
+        bool m_symmetric = true; // LDL^T if true, LU otherwise
+        int m_perturbed_pivots = 0;
+        Eigen::SparseMatrix<double, Eigen::RowMajor, int> m_perturbed_matrix; // empty without perturbed pivots
 
         int *d_csrRowOffsets = nullptr;
         int *d_csrColIndices = nullptr;

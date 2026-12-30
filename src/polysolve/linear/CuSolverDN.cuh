@@ -9,6 +9,7 @@
 #include <cusolverDn.h>
 
 #include <vector>
+#include <type_traits>
 
 ////////////////////////////////////////////////////////////////////////////////
 //
@@ -48,7 +49,7 @@ namespace polysolve::linear
         virtual void solve(const Ref<const VectorXd> b, Ref<VectorXd> x) override;
 
         // Name of the solver type (for debugging purposes)
-        virtual std::string name() const override { return "cuSolverDN"; }
+        virtual std::string name() const override { return std::is_same_v<T, float> ? "cuSolverDN_float" : "cuSolverDN"; }
 
     protected:
         void init();

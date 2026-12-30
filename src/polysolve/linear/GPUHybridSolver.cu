@@ -49,7 +49,7 @@
             std::cerr << "CUDA Error at " << __FILE__ << ":" << __LINE__         \
                       << " - " << cudaGetErrorName(status)                       \
                       << " (" << cudaGetErrorString(status) << ")" << std::endl; \
-            exit(EXIT_FAILURE);                                                  \
+            throw std::runtime_error("[GPUHybrid] CUDA error");                  \
         }                                                                        \
     } while (0)
 
@@ -61,7 +61,7 @@
         {                                                                 \
             std::cerr << "cuDSS Error at " << __FILE__ << ":" << __LINE__ \
                       << " code " << (int)status << std::endl;            \
-            exit(EXIT_FAILURE);                                           \
+            throw std::runtime_error("[GPUHybrid] cuDSS error");          \
         }                                                                 \
     } while (0)
 
@@ -76,6 +76,40 @@ namespace polysolve::linear
         {
             return std::chrono::duration<double>(clock::now() - begin).count();
         }
+
+        // hypre keeps its memory location and execution policy in per-thread globals,
+        // which the CPU solvers set too. So they are set around each call, as in
+        // HypreSolver, and not once in the constructor.
+        class HypreDeviceScope
+        {
+        public:
+            HypreDeviceScope()
+            {
+                if (!HYPRE_Initialized())
+                {
+                    HYPRE_Initialize();
+                }
+                HYPRE_GetMemoryLocation(&memory_);
+                HYPRE_GetExecutionPolicy(&policy_);
+                HYPRE_SetMemoryLocation(HYPRE_MEMORY_DEVICE);
+                HYPRE_SetExecutionPolicy(HYPRE_EXEC_DEVICE);
+                HYPRE_SetSpGemmUseCusparse(false);
+                HYPRE_SetUseGpuRand(true);
+            }
+
+            ~HypreDeviceScope()
+            {
+                HYPRE_SetMemoryLocation(memory_);
+                HYPRE_SetExecutionPolicy(policy_);
+            }
+
+            HypreDeviceScope(const HypreDeviceScope &) = delete;
+            HypreDeviceScope &operator=(const HypreDeviceScope &) = delete;
+
+        private:
+            HYPRE_MemoryLocation memory_;
+            HYPRE_ExecutionPolicy policy_;
+        };
     } // namespace
 
     GPUHybridSolver::GPUHybridSolver()
@@ -93,11 +127,6 @@ namespace polysolve::linear
         {
             HYPRE_Initialize();
         }
-
-        HYPRE_SetMemoryLocation(HYPRE_MEMORY_DEVICE);
-        HYPRE_SetExecutionPolicy(HYPRE_EXEC_DEVICE);
-        HYPRE_SetSpGemmUseCusparse(false);
-        HYPRE_SetUseGpuRand(true);
 
         CHECK_CUDSS(cudssCreate(&cudss_handle));
     }
@@ -183,6 +212,15 @@ namespace polysolve::linear
 
     void GPUHybridSolver::factorize(const StiffnessMatrix &Ain)
     {
+        if (!Ain.isCompressed())
+        {
+            // The raw arrays are copied to the GPU below.
+            StiffnessMatrix compressed = Ain;
+            compressed.makeCompressed();
+            return factorize(compressed);
+        }
+
+        const HypreDeviceScope hypre_scope;
         check_settings();
         SPDLOG_TRACE("[{}] [start_solve] [0.000000] [problem_size={}]", name(), Ain.rows());
 
@@ -316,6 +354,8 @@ namespace polysolve::linear
 
     void GPUHybridSolver::solve(const Ref<const VectorXd> b, Ref<VectorXd> x)
     {
+        const HypreDeviceScope hypre_scope;
+
         thrust::device_vector<double> d_x(x.size());
         thrust::device_vector<double> d_b(b.size());
 
@@ -329,7 +369,21 @@ namespace polysolve::linear
         set_hypre_vec(ij_b, par_b, d_b);
         set_hypre_vec(ij_x, par_x, d_x);
 
-        HYPRE_Solver precond;
+        HYPRE_Solver precond = nullptr;
+
+        // Also when a CUDA or cuDSS call below throws.
+        struct Cleanup
+        {
+            HYPRE_Solver &precond;
+            HYPRE_IJVector &x, &b;
+            ~Cleanup()
+            {
+                if (precond)
+                    HYPRE_BoomerAMGDestroy(precond);
+                HYPRE_IJVectorDestroy(x);
+                HYPRE_IJVectorDestroy(b);
+            }
+        } cleanup{precond, ij_x, ij_b};
 
         {
             auto phase_begin = clock::now();
@@ -381,12 +435,6 @@ namespace polysolve::linear
 
             CHECK_CUDA(cudaDeviceSynchronize());
             SPDLOG_TRACE("[{}] [pcg_solve] [{:.6f}] [pcg_iters={}] [residual={}]", name(), elapsed_seconds(phase_begin), num_iterations, final_res_norm);
-        }
-
-        {
-            HYPRE_BoomerAMGDestroy(precond);
-            HYPRE_IJVectorDestroy(ij_x);
-            HYPRE_IJVectorDestroy(ij_b);
         }
     }
 
@@ -1164,6 +1212,11 @@ namespace polysolve::linear
                 SPDLOG_TRACE("[{}] [err_zero_sdotp] [0.000000]", name());
                 break;
             }
+            if (!std::isfinite(sdotp) || !std::isfinite(gamma))
+            {
+                SPDLOG_TRACE("[{}] [err_non_finite] [0.000000]", name());
+                break;
+            }
 
             double alpha = gamma / sdotp;
 
@@ -1230,30 +1283,30 @@ namespace polysolve::linear
 
     void GPUHybridSolver::free_device_memory()
     {
-        // Destroy cuDSS Opaque Structures
+        // Destroy cuDSS Opaque Structures. Also called by the destructor, so nothing here throws.
         if (batch_A)
         {
-            CHECK_CUDSS(cudssMatrixDestroy(batch_A));
+            cudssMatrixDestroy(batch_A);
             batch_A = nullptr;
         }
         if (batch_x)
         {
-            CHECK_CUDSS(cudssMatrixDestroy(batch_x));
+            cudssMatrixDestroy(batch_x);
             batch_x = nullptr;
         }
         if (batch_b)
         {
-            CHECK_CUDSS(cudssMatrixDestroy(batch_b));
+            cudssMatrixDestroy(batch_b);
             batch_b = nullptr;
         }
         if (cudss_solver_data)
         {
-            CHECK_CUDSS(cudssDataDestroy(cudss_handle, cudss_solver_data));
+            cudssDataDestroy(cudss_handle, cudss_solver_data);
             cudss_solver_data = nullptr;
         }
         if (cudss_config)
         {
-            CHECK_CUDSS(cudssConfigDestroy(cudss_config));
+            cudssConfigDestroy(cudss_config);
             cudss_config = nullptr;
         }
     }
